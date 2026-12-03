@@ -185,30 +185,29 @@ export class CurrentUserMiddleware implements NestMiddleware {
         .toLowerCase()
         .trim();
 
-      // 🏢 PÉRIMÈTRE ENTREPRISE + BRANCHE : UNIQUEMENT pour le BACK-OFFICE
-      //    (routes /api/v1/agency, /ticketing, /transfers, /message-logs).
-      //    ⚠️ Les autres parties DÉJÀ EN PRODUCTION (LTA, colis, shipments, logistique,
-      //    apps client/chauffeur…) ne sont PAS touchées : elles conservent l'entreprise active
-      //    PERSISTÉE (user.activeCompanyId, posée plus haut) et AUCUN filtre par branche, et
-      //    continuent de fonctionner par permission (ex. canManage), exactement comme avant.
-      //    Back-office : admin → entreprise FavorHelp ; group → vue globale ; en-tête
-      //    x-company-id → entreprise choisie pour la requête ; filtrage par branche actif.
+      // 🏢 PÉRIMÈTRE ENTREPRISE + BRANCHE
+      //    - GROUP : vue globale (transversal, entreprise persistée, aucun filtre par branche) PARTOUT,
+      //      comme avant — rien ne change pour group.
+      //    - BACK-OFFICE uniquement (routes /api/v1/agency, /ticketing, /transfers, /message-logs) :
+      //      admin → entreprise FavorHelp ; en-tête x-company-id → entreprise choisie ; branche active.
+      //    - ⚠️ Les autres parties DÉJÀ EN PRODUCTION (LTA, colis, shipments, logistique, apps
+      //      client/chauffeur…) NE sont PAS touchées : entreprise active PERSISTÉE et AUCUN filtre par
+      //      branche → fonctionnent par permission (ex. canManage), exactement comme avant.
       const boPath = String(req.originalUrl || req.url || '').split('?')[0];
       const isBackOfficeScope = /\/api\/v1\/(agency|ticketing|transfers|message-logs)(\/|$)/.test(boPath);
-      if (isBackOfficeScope) try {
+      try {
         const isSuperAdmin = String(role || '').toUpperCase() === 'SUPER_ADMIN';
         let effectiveCompanyId: string | null = user.activeCompanyId ?? null;
         let isCrossBranch = false;
-        let ownBranchId: string | null = (user as any).activeBranchId ?? null;
+        let ownBranchId: string | null = null; // pas de filtre par branche par défaut (hors back-office)
 
-        // 🏢 Entreprise CHOISIE PAR L'APPLI pour CETTE requête (en-tête x-company-id, envoyé par le back-office).
-        //    users.activeCompanyId est UNE valeur partagée par toutes les applis (admin la remet sur FavorHelp,
-        //    mobile/web la changent…) : s'y fier faisait créer/consulter dans la mauvaise entreprise.
-        //    Ici rien n'est persisté ; l'utilisateur doit être membre de l'entreprise (ou SUPER_ADMIN).
+        // 🏢 Entreprise CHOISIE PAR L'APPLI pour CETTE requête (en-tête x-company-id) — BACK-OFFICE SEULEMENT.
+        //    users.activeCompanyId est partagé par toutes les applis : on ne s'y fie pas pour restreindre.
+        //    Rien n'est persisté ; l'utilisateur doit être membre de l'entreprise (ou SUPER_ADMIN).
         const rawCompanyHeader = req.headers['x-company-id'];
         const headerCompany = String(Array.isArray(rawCompanyHeader) ? rawCompanyHeader[0] : rawCompanyHeader || '').trim();
         let pinned: { companyId: string; branchId: string | null; isCrossBranch: boolean; status?: string } | null = null;
-        if (headerCompany && this.dataSource) {
+        if (isBackOfficeScope && headerCompany && this.dataSource) {
           const rows = /^[0-9a-f-]{36}$/i.test(headerCompany)
             ? await this.dataSource.query(
                 `SELECT uhc.branchId AS branchId, uhc.isCrossBranch AS isCrossBranch, c.status AS status
@@ -219,10 +218,23 @@ export class CurrentUserMiddleware implements NestMiddleware {
             : [];
           const uhc = Array.isArray(rows) ? rows[0] : null;
           if (uhc) {
+            // Membre de l'entreprise : on prend sa branche de lien
             pinned = { companyId: headerCompany, branchId: uhc.branchId ?? null, isCrossBranch: !!Number(uhc.isCrossBranch), status: uhc.status };
           } else if (isSuperAdmin) {
+            // SUPER_ADMIN : peut cibler n'importe quelle entreprise existante
             const exists = await this.dataSource.query('SELECT status FROM company WHERE id = ? LIMIT 1', [headerCompany]);
             if (Array.isArray(exists) && exists.length) pinned = { companyId: headerCompany, branchId: null, isCrossBranch: true, status: exists[0].status };
+          } else if (platform === 'group') {
+            // 🏢 GROUP = vue globale : peut cibler toute entreprise du GROUPE (FavorGroup),
+            //    même sans lien user_has_company. Transversal, aucun filtre par branche.
+            const exists = await this.dataSource.query(
+              'SELECT status, typePlatform FROM company WHERE id = ? LIMIT 1',
+              [headerCompany],
+            );
+            const row = Array.isArray(exists) ? exists[0] : null;
+            if (row && String(row.typePlatform) === 'FavorGroup') {
+              pinned = { companyId: headerCompany, branchId: null, isCrossBranch: true, status: row.status };
+            }
           }
           if (!pinned) {
             // Refus explicite : retomber sur l'entreprise globale ferait agir dans une AUTRE entreprise
@@ -235,31 +247,29 @@ export class CurrentUserMiddleware implements NestMiddleware {
         }
 
         if (pinned) {
+          // Back-office avec en-tête x-company-id
           effectiveCompanyId = pinned.companyId;
           isCrossBranch = pinned.isCrossBranch;
           ownBranchId = pinned.branchId;
-          // Statut de CETTE entreprise (findForAuth donne celui de l'entreprise enregistrée en base)
           if (pinned.status) req.currentUser.companyStatus = pinned.status as CompanyStatus;
-        } else if (this.dataSource) {
-          if (platform === 'group') {
-            // 🏢 GROUP = vue globale : AUCUNE restriction. On NE force PAS d'entreprise
-            //    (il voit toutes ses entreprises) et AUCUN filtre par branche (transversal).
-            //    L'entreprise active persistée sert seulement de contexte par défaut/estampillage.
-            effectiveCompanyId = user.activeCompanyId ?? null;
-            ownBranchId = null;
-            isCrossBranch = true;
-          } else if (platform === 'admin') {
+        } else if (platform === 'group') {
+          // 🏢 GROUP = vue globale PARTOUT : transversal, entreprise persistée, aucun filtre par branche.
+          effectiveCompanyId = user.activeCompanyId ?? null;
+          ownBranchId = null;
+          isCrossBranch = true;
+        } else if (isBackOfficeScope && this.dataSource) {
+          if (platform === 'admin') {
             // Back-office admin : entreprise FavorHelp + sa branche (filtrage par branche actif)
             const pc = await this.resolvePlatformCompany(user.id, platform);
             if (pc) {
               effectiveCompanyId = pc.companyId;
-              ownBranchId = pc.branchId;             // branche DU lien de cette entreprise (pas la globale)
+              ownBranchId = pc.branchId;
               isCrossBranch = pc.isCrossBranch;
             } else {
               ownBranchId = null;
             }
           } else if (user.activeCompanyId) {
-            // Autres plateformes : on garde l'entreprise active persistée
+            // Autres plateformes EN BACK-OFFICE : entreprise active persistée + branche du lien
             const rows = await this.dataSource.query(
               'SELECT branchId, isCrossBranch FROM user_has_company WHERE userId = ? AND companyId = ? LIMIT 1',
               [user.id, user.activeCompanyId],
@@ -267,20 +277,15 @@ export class CurrentUserMiddleware implements NestMiddleware {
             const uhc = Array.isArray(rows) ? rows[0] : null;
             if (uhc) {
               isCrossBranch = !!Number(uhc.isCrossBranch);
-              if (ownBranchId) {
-                const belongs = await this.dataSource.query(
-                  'SELECT 1 FROM branches WHERE id = ? AND company_id = ? LIMIT 1',
-                  [ownBranchId, user.activeCompanyId],
-                );
-                if (!(Array.isArray(belongs) && belongs.length)) ownBranchId = null;
-              }
-              if (!ownBranchId && uhc.branchId) ownBranchId = uhc.branchId;
+              if (uhc.branchId) ownBranchId = uhc.branchId;
             }
           }
         }
+        // ⚠️ Hors back-office et hors group : on garde effectiveCompanyId = entreprise persistée,
+        //    ownBranchId = null → AUCUN filtre par branche (comportement d'origine LTA/colis/etc.).
 
-        // Repli branche PRINCIPALE si toujours rien (et ni transversal ni super admin)
-        if (this.dataSource && effectiveCompanyId && !ownBranchId && !isCrossBranch && !isSuperAdmin) {
+        // Repli branche PRINCIPALE — BACK-OFFICE uniquement (et ni transversal ni super admin)
+        if (isBackOfficeScope && this.dataSource && effectiveCompanyId && !ownBranchId && !isCrossBranch && !isSuperAdmin) {
           const mainRows = await this.dataSource.query(
             'SELECT id FROM branches WHERE company_id = ? AND isMain = 1 AND (deleted = 0 OR deleted IS NULL) LIMIT 1',
             [effectiveCompanyId],
@@ -288,16 +293,18 @@ export class CurrentUserMiddleware implements NestMiddleware {
           if (Array.isArray(mainRows) && mainRows[0]) ownBranchId = mainRows[0].id;
         }
 
-        // Transversal/super admin : x-branch-id autorisé s'il appartient à l'entreprise effective
-        const rawHeader = req.headers['x-branch-id'];
-        const headerBranch = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+        // Transversal/super admin : x-branch-id — BACK-OFFICE uniquement, s'il appartient à l'entreprise
         let targetedBranch: string | null = null;
-        if ((isCrossBranch || isSuperAdmin) && headerBranch && this.dataSource && effectiveCompanyId) {
-          const okHeader = await this.dataSource.query(
-            'SELECT 1 FROM branches WHERE id = ? AND company_id = ? LIMIT 1',
-            [String(headerBranch), effectiveCompanyId],
-          );
-          if (Array.isArray(okHeader) && okHeader.length) targetedBranch = String(headerBranch);
+        if (isBackOfficeScope) {
+          const rawHeader = req.headers['x-branch-id'];
+          const headerBranch = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+          if ((isCrossBranch || isSuperAdmin) && headerBranch && this.dataSource && effectiveCompanyId) {
+            const okHeader = await this.dataSource.query(
+              'SELECT 1 FROM branches WHERE id = ? AND company_id = ? LIMIT 1',
+              [String(headerBranch), effectiveCompanyId],
+            );
+            if (Array.isArray(okHeader) && okHeader.length) targetedBranch = String(headerBranch);
+          }
         }
         const effectiveBranchId = targetedBranch ?? ownBranchId;
 
