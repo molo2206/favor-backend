@@ -43,6 +43,8 @@ export class TicketingController {
 
   @Post('suppliers') createSupplier(@Body() dto: any, @Req() req: Request) { return this.ticketing.createSupplier(dto, u(req)); }
   @Get('suppliers') listSuppliers(@Req() req: Request) { return this.ticketing.listSuppliers(u(req)); }
+  @Get('suppliers/:id') getSupplier(@Param('id') id: string, @Req() req: Request) { return this.ticketing.getSupplier(id, u(req)); }
+  @Patch('suppliers/:id') updateSupplier(@Param('id') id: string, @Body() dto: any, @Req() req: Request) { return this.ticketing.updateSupplier(id, dto, u(req)); }
 
   @Post('bookings') createBooking(@Body() dto: any, @Req() req: Request) { return this.ticketing.createBooking(dto, u(req)); }
   @Get('bookings') listBookings(@Query() q: any, @Req() req: Request) { return this.ticketing.listBookings(q, u(req)); }

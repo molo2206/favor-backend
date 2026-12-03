@@ -415,6 +415,23 @@ export class TicketingService {
       createdById: user?.id,
     }));
   }
+
+  /** Consulter un fournisseur (contrôle entreprise + branche active). */
+  async getSupplier(id: string, user?: any) {
+    const s = await this.supplierRepo.findOne({ where: { id } });
+    if (!s || s.deleted) throw new NotFoundException('Fournisseur introuvable');
+    await this.assertScope(s, user); // 🔒 entreprise + branche active
+    return s;
+  }
+
+  /** Modifier un fournisseur (même contrôle d'entreprise/branche que les dossiers). */
+  async updateSupplier(id: string, dto: any, user?: any) {
+    const s = await this.getSupplier(id, user);
+    delete dto.companyId; delete dto.branchId; delete dto.createdById; // on ne change pas l'appartenance
+    if (dto.gainPercent != null) dto.gainPercent = Number(dto.gainPercent); // 📈 gain en %
+    Object.assign(s, dto);
+    return this.supplierRepo.save(s);
+  }
   async listSuppliers(user: any) {
     const qb = this.supplierRepo.createQueryBuilder('s').where('s.deleted = 0');
     await this.applyScope(qb, 's', user); // 🏢 entreprise active + 🔒 branche active (table users)
