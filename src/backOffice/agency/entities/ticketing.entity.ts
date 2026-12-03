@@ -10,6 +10,7 @@ export class TicketSupplier {
   @Column({ nullable: true }) phone?: string;
   @Column({ nullable: true }) email?: string;
   @Column({ default: 'USD' }) currency: string;
+  @Column({ type: 'decimal', precision: 6, scale: 2, default: 0 }) gainPercent: number; // 📈 gain en %
   @Column({ type: 'decimal', precision: 16, scale: 2, default: 0 }) balanceDue: number;
   @Column({ type: 'enum', enum: ['ACTIF', 'INACTIF'], default: 'ACTIF' }) status: string;
   @Column({ type: 'text', nullable: true }) notes?: string;
@@ -65,6 +66,7 @@ export class TicketSegment {
   @Column({ nullable: true }) flightNumber?: string;
   @Column({ nullable: true }) origin?: string;
   @Column({ nullable: true }) destination?: string;
+  @Column({ type: 'datetime', nullable: true }) checkinAt?: Date; // 🕑 enregistrement (check-in) avant le vol
   @Column({ type: 'datetime', nullable: true }) departureAt?: Date;
   @Column({ type: 'datetime', nullable: true }) arrivalAt?: Date;
   @Column({ nullable: true }) cabinClass?: string;

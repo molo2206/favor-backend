@@ -98,9 +98,10 @@ export class TicketingService {
     const passengers: any[] = b.passengers || [];
     const payments: any[] = (b.payments || []).filter((p: any) => p.direction === 'IN');
     const paxCount = passengers.length || 1;
-    const first = segments[0] || {};
-    const last = segments[segments.length - 1] || first;
-    const route = first.origin || last.destination ? `${this.esc(first.origin || '—')} → ${this.esc(last.destination || '—')}` : '—';
+    // Liste de CHAQUE trajet (aller-retour / multi-segments)
+    const route = segments.length
+      ? segments.map((s: any) => `${this.esc(s.origin || '—')} → ${this.esc(s.destination || '—')}`).join(' ; ')
+      : '—';
     const total = num(b.totalSale);
     const paid = num(b.amountPaidByClient);
     const reste = +(total - paid).toFixed(2);
@@ -113,11 +114,12 @@ export class TicketingService {
         <tr>
           <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.esc(s.flightNumber || '—')}</td>
           <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.esc(s.origin || '—')} → ${this.esc(s.destination || '—')}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.frDateTime(s.checkinAt)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.frDateTime(s.departureAt)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.frDateTime(s.arrivalAt)}</td>
           <td style="padding:10px 12px;border-bottom:1px solid #eee;">${this.esc(s.cabinClass || '—')}</td>
         </tr>`).join('')
-      : `<tr><td colspan="5" style="padding:10px 12px;color:#888;">—</td></tr>`;
+      : `<tr><td colspan="6" style="padding:10px 12px;color:#888;">—</td></tr>`;
 
     const paxRows = passengers.length
       ? passengers.map((p) => `
@@ -162,6 +164,12 @@ export class TicketingService {
     </tr>
   </table>
 
+  <!-- Mot d'accueil personnalisé avec le nom de l'entreprise -->
+  <div style="margin-top:16px;font-size:13px;color:#333;background:#f6f7ff;border-left:4px solid ${color};padding:12px 14px;">
+    Bonjour <b>${this.esc(b.clientName || 'cher client')}</b>, vous avez réservé votre billet${cfg.companyName ? ` chez <b>${this.esc(cfg.companyName)}</b>` : ''}.
+    Voici votre facture${route && route !== '—' ? ` pour le trajet <b>${route}</b>` : ''}. Merci de votre confiance.
+  </div>
+
   <div style="margin-top:14px;font-size:13px;">
     <b>Date</b>&nbsp;&nbsp;${this.frDate(b.issueDate || b.createdAt)}<br/>
     <b>Paiement</b>&nbsp;&nbsp;${payStatus}<br/>
@@ -191,7 +199,7 @@ export class TicketingService {
   <!-- Vols -->
   <h3 style="margin:26px 0 8px;font-size:16px;">Vols</h3>
   <table width="100%" style="border-collapse:collapse;">
-    <tr>${th('Vol')}${th('Trajet')}${th('Date et heure de départ')}${th("Date et heure d'arrivée")}${th('Classe')}</tr>
+    <tr>${th('Vol')}${th('Trajet')}${th('Enregistrement (check-in)')}${th('Date et heure de départ')}${th("Date et heure d'arrivée")}${th('Classe')}</tr>
     ${volsRows}
   </table>
 
@@ -222,21 +230,46 @@ export class TicketingService {
   private async notifyBookingCreated(bookingId: string, companyId?: string) {
     try {
       const full: any = await this.getBooking(bookingId);
-      // Message
+      // 🏢 On charge l'entreprise EN PREMIER : son nom sert au SMS ET à l'e-mail.
+      const cfg = await this.loadInvoiceConfig(companyId);
+      const companyName = (cfg?.companyName || '').trim();
+
+      // 🧭 Trajets : on liste CHAQUE segment (ex. aller-retour → "GOM → NBO ; NBO → GOM")
+      const segs: any[] = full.segments || [];
+      const firstSeg = segs[0] || {};
+      const route = segs.length
+        ? segs.map((s: any) => `${s.origin || '—'} → ${s.destination || '—'}`).join(' ; ')
+        : '';
+      const trajetLabel = segs.length > 1 ? 'Trajets' : 'Trajet';
+      const depart = firstSeg.departureAt ? this.frDateTime(firstSeg.departureAt) : '';
+
+      const cur = full.currency || 'USD';
+      const total = num(full.totalSale);
+
+      // 📩 Message (SMS + WhatsApp) — enrichi et personnalisé avec le nom de l'entreprise
       if (full.clientPhone && this.sms) {
-        const msg =
-          `Bonjour ${full.clientName || 'cher client'}, votre dossier billet ${full.reference} a bien été créé. ` +
-          `Montant : ${this.money(full.totalSale, full.currency)}.` + (full.pnr ? ` PNR : ${full.pnr}.` : '') + ` Merci.`;
+        const msg = [
+          companyName ? `${companyName} ,` : '',   // 🏢 commence par le nom de l'entreprise
+          `Cher client, votre billet a été réservé avec succès.`,
+          `Réf : ${full.reference}.`,
+          route ? `${trajetLabel} : ${route}.` : '',
+          depart ? `Départ : ${depart}.` : '',
+          `Montant : ${this.money(total, cur)}.`,
+          full.pnr ? `PNR : ${full.pnr}.` : '',
+          companyName ? `Merci de votre confiance — ${companyName}.` : `Merci de votre confiance.`,
+        ].filter(Boolean).join(' ');
         this.sms.sendSms(full.clientPhone, msg).catch(() => { /* best-effort */ });
       }
-      // Facture e-mail (couleur dynamique) + PIÈCE JOINTE PDF
+
+      // 📄 Facture e-mail (couleur dynamique) + PIÈCE JOINTE PDF
       if (full.clientEmail && this.mail) {
-        const cfg = await this.loadInvoiceConfig(companyId);
         const html = this.buildBookingInvoiceHtml(full, cfg);
-        const subject = `Facture ${full.reference}`;
+        const subject = companyName
+          ? `Votre billet ${full.reference} — ${companyName}`
+          : `Votre billet ${full.reference}`;
         const pdfName = `Facture-${full.reference}.pdf`;
         try {
-          // 📄 Génère le PDF de la même facture (Chromium partagé) puis l'attache à l'e-mail
+          // Génère le PDF de la même facture (Chromium partagé) puis l'attache à l'e-mail
           const pdf = await renderHtmlToPdf(html);
           await this.mail.sendRawHtmlWithPdf(full.clientEmail, subject, html, pdf, pdfName);
         } catch {
@@ -376,6 +409,7 @@ export class TicketingService {
     const { companyId, branchId } = await this.resolveScope(dto, user);
     return this.supplierRepo.save(this.supplierRepo.create({
       ...dto,
+      gainPercent: dto?.gainPercent != null ? Number(dto.gainPercent) : 0, // 📈 gain en %
       companyId,   // 🏢 entreprise (obligatoire)
       branchId,    // 🔒 branche (obligatoire)
       createdById: user?.id,
