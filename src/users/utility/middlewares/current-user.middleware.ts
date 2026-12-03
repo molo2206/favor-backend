@@ -207,7 +207,11 @@ export class CurrentUserMiddleware implements NestMiddleware {
         const rawCompanyHeader = req.headers['x-company-id'];
         const headerCompany = String(Array.isArray(rawCompanyHeader) ? rawCompanyHeader[0] : rawCompanyHeader || '').trim();
         let pinned: { companyId: string; branchId: string | null; isCrossBranch: boolean; status?: string } | null = null;
-        if (isBackOfficeScope && headerCompany && this.dataSource) {
+        // Back-office Favor Group (x-platform: group) : l'en-tête vaut pour TOUTES ses routes (profil, RH, commercial…),
+        // sinon users.activeCompanyId (changé par Favor Admin / mobile) fait agir dans une autre entreprise.
+        // Les autres applis n'envoient pas x-company-id : aucun effet sur elles.
+        const headerApplies = isBackOfficeScope || platform === 'group';
+        if (headerApplies && headerCompany && this.dataSource) {
           const rows = /^[0-9a-f-]{36}$/i.test(headerCompany)
             ? await this.dataSource.query(
                 `SELECT uhc.branchId AS branchId, uhc.isCrossBranch AS isCrossBranch, c.status AS status
@@ -224,29 +228,28 @@ export class CurrentUserMiddleware implements NestMiddleware {
             // SUPER_ADMIN : peut cibler n'importe quelle entreprise existante
             const exists = await this.dataSource.query('SELECT status FROM company WHERE id = ? LIMIT 1', [headerCompany]);
             if (Array.isArray(exists) && exists.length) pinned = { companyId: headerCompany, branchId: null, isCrossBranch: true, status: exists[0].status };
-          } else if (platform === 'group') {
-            // 🏢 GROUP = vue globale : peut cibler toute entreprise du GROUPE (FavorGroup),
+          } else if (platform === 'group' && isBackOfficeScope) {
+            // 🏢 GROUP = vue globale : accès à TOUTE entreprise existante,
             //    même sans lien user_has_company. Transversal, aucun filtre par branche.
-            const exists = await this.dataSource.query(
-              'SELECT status, typePlatform FROM company WHERE id = ? LIMIT 1',
-              [headerCompany],
-            );
-            const row = Array.isArray(exists) ? exists[0] : null;
-            if (row && String(row.typePlatform) === 'FavorGroup') {
-              pinned = { companyId: headerCompany, branchId: null, isCrossBranch: true, status: row.status };
+            const exists = await this.dataSource.query('SELECT status FROM company WHERE id = ? LIMIT 1', [headerCompany]);
+            if (Array.isArray(exists) && exists.length) {
+              pinned = { companyId: headerCompany, branchId: null, isCrossBranch: true, status: exists[0].status };
             }
           }
-          if (!pinned) {
-            // Refus explicite : retomber sur l'entreprise globale ferait agir dans une AUTRE entreprise
-            throw new ForbiddenException({
-              statusCode: 403,
-              code: 'COMPANY_ACCESS_DENIED',
-              message: "Vous n'avez pas accès à cette entreprise. Rechargez la page ou choisissez une autre entreprise.",
-            });
-          }
+          // ⚠️ NON BLOQUANT : si l'en-tête n'est pas résolu (entreprise inconnue, non membre…),
+          //    on NE bloque PAS (pas de 403). On ignore l'en-tête et on retombe sur la résolution
+          //    par défaut ci-dessous (entreprise persistée / logique plateforme) → le changement
+          //    d'entreprise (switch) ne renvoie jamais d'erreur bloquante.
         }
 
-        if (pinned) {
+        if (pinned && platform === 'group' && !isBackOfficeScope) {
+          // Group hors routes Agence : seule l'ENTREPRISE suit l'en-tête ; vue globale inchangée
+          // (transversal, aucun filtre par branche), comme pour group sans en-tête.
+          effectiveCompanyId = pinned.companyId;
+          ownBranchId = null;
+          isCrossBranch = true;
+          if (pinned.status) req.currentUser.companyStatus = pinned.status as CompanyStatus;
+        } else if (pinned) {
           // Back-office avec en-tête x-company-id
           effectiveCompanyId = pinned.companyId;
           isCrossBranch = pinned.isCrossBranch;

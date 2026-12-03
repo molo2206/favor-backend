@@ -3320,8 +3320,14 @@ export class UsersService {
       ? requestContext
       : null;
     if (pinnedCompany) {
+      // Branche : celle de la requête, sinon la branche ENREGISTRÉE si elle appartient à cette entreprise
+      const companyBranches = (user.userHasCompany || [])
+        .filter((u: any) => u.company?.id === pinnedCompany.companyId)
+        .flatMap((u: any) => (u.company?.branches || []).map((b: any) => b.id));
+      const savedBranch = (user as any).activeBranchId;
       (user as any).activeCompanyId = pinnedCompany.companyId;
-      (user as any).activeBranchId = pinnedCompany.branchId;
+      (user as any).activeBranchId = pinnedCompany.branchId
+        ?? (savedBranch && companyBranches.includes(savedBranch) ? savedBranch : null);
     } else {
       await this.applyActiveCompanyByPlatform(user, platform);
     }
