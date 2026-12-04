@@ -24,10 +24,16 @@ export class UserPaymentMethodsController {
     return SUPPORTED_LANGS.includes(raw) ? raw : 'fr';
   }
 
-  /** Mes moyens de paiement (le défaut en premier) */
+  /** IP du client (derrière Apache/proxy on lit x-forwarded-for). */
+  private clientIp(req: Request): string {
+    const fwd = (req?.headers?.['x-forwarded-for'] as string) || '';
+    return fwd.split(',')[0]?.trim() || (req as any)?.socket?.remoteAddress || (req as any)?.ip || '';
+  }
+
+  /** Mes moyens de paiement du PAYS détecté par l'IP (le défaut en premier) */
   @Get()
   list(@Req() req: Request, @CurrentUser() user: UserEntity) {
-    return this.service.list(user.id, this.lang(req));
+    return this.service.list(user.id, this.lang(req), this.clientIp(req));
   }
 
   /** Ajouter : { type: MOBILE_MONEY, provider, phone } | { type: FPAY, fpayAccount? } | { type: CASH } */

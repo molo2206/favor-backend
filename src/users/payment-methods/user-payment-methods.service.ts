@@ -4,6 +4,7 @@ import { DataSource, Repository } from 'typeorm';
 import { I18nService } from 'src/libs/common/src';
 import { UserPaymentMethodEntity, UserPaymentMethodType } from './entities/user-payment-method.entity';
 import { CreateUserPaymentMethodDto, UpdateUserPaymentMethodDto } from './dto/user-payment-method.dto';
+import { PawapayService } from 'src/pawapay/pawapay.service';
 
 /** Nombre maximum de moyens de paiement par utilisateur */
 const MAX_METHODS = 10;
@@ -30,6 +31,7 @@ export class UserPaymentMethodsService {
     private readonly repo: Repository<UserPaymentMethodEntity>,
     private readonly dataSource: DataSource,
     private readonly i18n: I18nService,
+    private readonly pawapay: PawapayService, // 🌍 détection du pays par IP
   ) { }
 
   private t(key: string, lang: string, params?: Record<string, any>) {
@@ -101,18 +103,46 @@ export class UserPaymentMethodsService {
   // ============================================================
   // GESTION (utilisateur)
   // ============================================================
-  async list(userId: string, lang = 'fr') {
+  async list(userId: string, lang = 'fr', ip?: string) {
     const methods = await this.repo.find({
       where: { userId, isActive: true },
       order: { isDefault: 'DESC', lastUsedAt: 'DESC', createdAt: 'DESC' },
     });
-    const def = methods.find((m) => m.isDefault) ?? null;
+
+    // 🌍 RÈGLE : si le PAYS est détecté par l'IP, on ne garde que les MOBILE MONEY de CE pays
+    //    (l'utilisateur peut avoir enregistré des opérateurs d'autres pays). FPay/Cash : toujours gardés.
+    //    Si le pays est indéterminé (IP locale/détection impossible) → on NE filtre PAS (non bloquant).
+    let visible = methods;
+    let countryCode: string | null = null;
+    try {
+      const country = await this.pawapay.countryByIpStrict(ip);
+      const providers: string[] = Array.isArray((country as any)?.networkProviders)
+        ? (country as any).networkProviders.map((p: any) => String(p.name).toUpperCase())
+        : [];
+      const prefix = String((country as any)?.prefix || '').replace(/[^0-9]/g, '');
+      if (country && (providers.length || prefix)) {
+        countryCode = (country as any).code || (country as any).name || null;
+        visible = methods.filter((m) => {
+          if (m.type !== UserPaymentMethodType.MOBILE_MONEY) return true; // FPay / Cash : neutres
+          const prov = String(m.provider || '').toUpperCase();
+          const digits = String(m.phone || '').replace(/[^0-9]/g, '').replace(/^00/, '');
+          const provOk = providers.length ? providers.includes(prov) : false;
+          const phoneOk = prefix ? digits.startsWith(prefix) : false;
+          return provOk || phoneOk;
+        });
+      }
+    } catch {
+      /* non bloquant : on garde tout */
+    }
+
+    const def = visible.find((m) => m.isDefault) ?? visible[0] ?? null;
     return {
       message: this.t('payment_method.list', lang),
       data: {
         types: Object.values(UserPaymentMethodType),
         defaultMethodId: def?.id ?? null,
-        methods: methods.map((m) => this.view(m)),
+        country: countryCode, // pays appliqué au filtrage (null = non filtré)
+        methods: visible.map((m) => this.view(m)),
       },
     };
   }

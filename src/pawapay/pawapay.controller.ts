@@ -50,9 +50,15 @@ export class PawapayController {
 
   @Post('deposit')
   async createDeposit(
-    @Body() data: { amount: string; currency: string; provider: string; phone: string },
+    @Body() data: { amount: string; currency: string; provider: string; phone: string; countryCode?: string },
+    @Req() req: any,
   ) {
-    return this.pawapayService.createDepositSimple(data);
+    // 🌍 On impose le mobile money du PAYS détecté par l'IP (ou le countryCode fourni).
+    const clientIp =
+      req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+      req.connection?.remoteAddress ||
+      '';
+    return this.pawapayService.createDepositSimple({ ...data, ip: clientIp });
   }
 
   @Get('deposit-status/:depositId')

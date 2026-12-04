@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { lastValueFrom } from 'rxjs';
@@ -142,15 +142,112 @@ export class PawapayService {
     return { balances };
   }
 
+  /**
+   * ✅ Résout STRICTEMENT le pays (CountryProvider + opérateurs) à partir d'une IP :
+   *    renvoie null pour une IP locale ou si la détection échoue (on n'impose rien dans ce cas).
+   */
+  private async resolveCountryProviderStrictByIp(ip?: string): Promise<CountryProvider | null> {
+    if (
+      !ip || ip === '127.0.0.1' || ip === '::1' || ip === 'localhost' ||
+      ip.startsWith('192.168') || ip.startsWith('10.') || ip.startsWith('172.')
+    ) return null;
+    const iso = await this.resolveCountryIsoByIp(ip);
+    if (!iso) return null;
+    const code = this.mapIsoToPawapayCode(iso);
+    if (!code) return null;
+    return this.countryRepo.findOne({ where: { code }, relations: ['networkProviders'] });
+  }
+
+  /** ✅ Public : pays (avec ses opérateurs) détecté STRICTEMENT par IP, ou null si indéterminé. */
+  async countryByIpStrict(ip?: string): Promise<CountryProvider | null> {
+    return this.resolveCountryProviderStrictByIp(ip);
+  }
+
+  /**
+   * ✅ RÈGLE PLATEFORME : un paiement mobile money doit utiliser un opérateur du PAYS détecté.
+   *    - Pays déterminé par l'IP (prioritaire) ou, à défaut, par `countryCode` fourni.
+   *    - Si le pays est inconnu (IP locale / détection impossible / code absent) → on NE bloque PAS.
+   *    - Sinon, l'`provider` (et la devise) doivent appartenir à ce pays, sinon 400.
+   */
+  /**
+   * Déduit le pays à partir du NUMÉRO mobile money (préfixe international).
+   *  Le numéro mobile money est national → c'est le pays de l'utilisateur. Sert de garantie
+   *  GLOBALE sur toute la plateforme, même quand l'IP n'est pas transmise à l'appel.
+   */
+  private async resolveCountryProviderByPhone(phone?: string): Promise<CountryProvider | null> {
+    const digits = String(phone || '').replace(/[^0-9]/g, '').replace(/^00/, '');
+    if (!digits) return null;
+    const countries = await this.countryRepo.find({ relations: ['networkProviders'] });
+    // Préfixe le plus spécifique d'abord (ex. "243" avant "24")
+    const withPrefix = countries
+      .filter((c) => c.prefix)
+      .sort((a, b) => String(b.prefix).replace(/[^0-9]/g, '').length - String(a.prefix).replace(/[^0-9]/g, '').length);
+    for (const c of withPrefix) {
+      const pfx = String(c.prefix).replace(/[^0-9]/g, '');
+      if (pfx && digits.startsWith(pfx)) return c;
+    }
+    return null;
+  }
+
+  private async assertMobileMoneyCountry(data: {
+    provider: string;
+    currency: string;
+    phone?: string;
+    ip?: string;
+    countryCode?: string;
+  }): Promise<void> {
+    try {
+      let country: CountryProvider | null = null;
+      // 1) IP (prioritaire) → 2) countryCode explicite → 3) pays du NUMÉRO (garantie globale)
+      if (data.ip) country = await this.resolveCountryProviderStrictByIp(data.ip);
+      if (!country && data.countryCode) {
+        country = await this.countryRepo.findOne({
+          where: { code: String(data.countryCode).toUpperCase() },
+          relations: ['networkProviders'],
+        });
+      }
+      if (!country && data.phone) {
+        country = await this.resolveCountryProviderByPhone(data.phone);
+      }
+      const providers = (country as any)?.networkProviders;
+      if (!country || !Array.isArray(providers) || !providers.length) return; // pays inconnu → pas d'imposition
+
+      const names = providers.map((p: any) => String(p.name).toUpperCase());
+      if (!names.includes(String(data.provider).toUpperCase())) {
+        throw new BadRequestException(
+          `Paiement mobile money refusé : l'opérateur doit appartenir à votre pays (${(country as any).name || (country as any).code}).`,
+        );
+      }
+      // Devise cohérente avec l'opérateur (si connue)
+      const match = providers.find((p: any) => String(p.name).toUpperCase() === String(data.provider).toUpperCase());
+      const currencies: string[] = Array.isArray(match?.currency) ? match.currency.map((c: any) => String(c).toUpperCase()) : [];
+      if (currencies.length && data.currency && !currencies.includes(String(data.currency).toUpperCase())) {
+        throw new BadRequestException(
+          `Paiement mobile money refusé : devise (${data.currency}) incompatible avec l'opérateur de votre pays.`,
+        );
+      }
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      // Toute autre erreur de résolution ne doit pas bloquer un paiement légitime
+    }
+  }
+
   async createDepositSimple(
     data: {
       amount: string;
       currency: string;
       provider: string;
       phone: string;
+      /** IP du client : si fournie, le pays est déterminé par l'IP et l'opérateur DOIT en être. */
+      ip?: string;
+      /** À défaut d'IP : code pays (ex. COD) pour imposer l'opérateur de ce pays. */
+      countryCode?: string;
     },
     signal?: AbortSignal,
   ): Promise<any> {
+    // 🌍 RÈGLE : mobile money du pays détecté (IP prioritaire, sinon countryCode). Non bloquant si pays inconnu.
+    await this.assertMobileMoneyCountry(data);
+
     // 1️⃣ Création du dépôt
     const depositId = uuidv4();
     const clientReferenceId = `INV-${Date.now()}`;
