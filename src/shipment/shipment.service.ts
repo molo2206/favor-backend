@@ -2008,6 +2008,17 @@ export class ShipmentService {
       }).catch((err) => console.error('Erreur envoi SMS anonyme:', err));
     }
 
+    // ✅ Ramassage (création ADMIN) : prévenir / appeler les livreurs de la VILLE de ramassage,
+    //    exactement comme à la création côté client.
+    if (pickupEnabled && savedShipment.pickupCityId) {
+      void this.branchDeliveryService.notifyNewPickup(
+        { id: savedShipment.id, trackingNumber: savedShipment.trackingNumber, userId: savedShipment.userId },
+        [savedShipment.pickupCityId],
+        null,
+        lang,
+      );
+    }
+
     return {
       message: await this.i18n.translate('shipment.create_admin_success', lang),
       data: shipmentWithRelations,

@@ -88,6 +88,15 @@ export class BranchDeliveryService {
     return env.length ? env : ['ORDERS_RESTAURANT', 'RESTAURANT.ORDER'];
   }
 
+  /** Ressources « ramassage de colis » (DELIVERY_PICKUP_RESOURCES=RAMASSAGE). Défaut : RAMASSAGE. */
+  private get pickupResources(): string[] {
+    const env = String(process.env.DELIVERY_PICKUP_RESOURCES || '')
+      .split(',')
+      .map((r) => r.trim().toUpperCase())
+      .filter(Boolean);
+    return env.length ? env : ['RAMASSAGE'];
+  }
+
   /** Types de commande concernés (DELIVERY_BRANCH_ORDER_TYPES, défaut RESTAURANT seulement) */
   private get orderTypes(): string[] {
     const env = String(process.env.DELIVERY_BRANCH_ORDER_TYPES || '')
@@ -121,10 +130,12 @@ export class BranchDeliveryService {
    * Permissions des livreurs sur les commandes restaurant, par branche (et ville de la branche).
    * `userIds` : un ou plusieurs livreurs ; `cityIds` : seulement les branches de ces villes.
    */
-  async rights(filter: { userIds?: string[]; cityIds?: string[] }): Promise<DelivererBranchRight[]> {
+  async rights(filter: { userIds?: string[]; cityIds?: string[]; resources?: string[] }): Promise<DelivererBranchRight[]> {
     if (filter.cityIds && !filter.cityIds.length) return [];
     if (filter.userIds && !filter.userIds.length) return [];
-    const params: any[] = [UserRole.DELIVER, this.resources];
+    // ✅ Ressources à vérifier (par r.name) : restaurant par défaut, ou RAMASSAGE pour les ramassages.
+    const resourceNames = filter.resources?.length ? filter.resources : this.resources;
+    const params: any[] = [UserRole.DELIVER, resourceNames];
     let where = '';
     if (filter.userIds) {
       where += ' AND u.id IN (?)';
@@ -270,7 +281,7 @@ export class BranchDeliveryService {
   ): Promise<number> {
     try {
       if (!cityIds.length) return 0;
-      const rights = await this.rights({ cityIds });
+      const rights = await this.rights({ cityIds, resources: this.pickupResources });
       const byUser = new Map<string, DelivererBranchRight[]>();
       for (const r of rights) {
         if (excludeUserIds.includes(r.userId) || r.userId === shipment.userId) continue;
@@ -596,7 +607,7 @@ export class BranchDeliveryService {
     }
     const shipment = await this.loadPickupShipment(shipmentId, lang);
     const cityIds = shipment.pickupCityId ? [shipment.pickupCityId] : [];
-    const rights = cityIds.length ? await this.rights({ cityIds }) : [];
+    const rights = cityIds.length ? await this.rights({ cityIds, resources: this.pickupResources }) : [];
 
     const byUser = new Map<string, any>();
     for (const r of rights) {
@@ -636,7 +647,7 @@ export class BranchDeliveryService {
 
     // Le livreur doit être rattaché à une branche de la ville de ramassage
     const cityIds = shipment.pickupCityId ? [shipment.pickupCityId] : [];
-    const eligible = cityIds.length ? await this.rights({ userIds: [user.id], cityIds }) : [];
+    const eligible = cityIds.length ? await this.rights({ userIds: [user.id], cityIds, resources: this.pickupResources }) : [];
     if (!eligible.length) throw new ForbiddenException(this.t('delivery_branch.not_your_branch', lang));
 
     // Prise atomique : on n'affecte que si personne ne l'a déjà pris
@@ -680,7 +691,7 @@ export class BranchDeliveryService {
 
     // Le livreur doit être éligible pour la ville de ramassage
     const cityIds = shipment.pickupCityId ? [shipment.pickupCityId] : [];
-    const eligible = cityIds.length ? await this.rights({ userIds: [deliverId], cityIds }) : [];
+    const eligible = cityIds.length ? await this.rights({ userIds: [deliverId], cityIds, resources: this.pickupResources }) : [];
     if ((deliver as any).isActive === false) {
       throw new BadRequestException(this.t('delivery_branch.pickup_deliverer_not_eligible', lang));
     }
@@ -720,7 +731,7 @@ export class BranchDeliveryService {
     try {
       const cityIds = shipment.pickupCityId ? [shipment.pickupCityId] : [];
       const others = cityIds.length
-        ? [...new Set((await this.rights({ cityIds })).map((r) => r.userId))].filter((id) => id !== deliver.id)
+        ? [...new Set((await this.rights({ cityIds, resources: this.pickupResources })).map((r) => r.userId))].filter((id) => id !== deliver.id)
         : [];
       // Les autres livreurs : le ramassage n'est plus disponible
       for (const id of others) {
@@ -830,6 +841,7 @@ export class BranchDeliveryService {
    *    Inclut le nom du livreur affecté.
    */
   async assignedPickups(
+    actor: UserEntity,
     query: { deliverId?: string; cityId?: string; status?: string; from?: string; to?: string; page?: number; limit?: number },
     lang = 'fr',
   ) {
@@ -839,6 +851,11 @@ export class BranchDeliveryService {
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.user', 'sender')
       .where('s.pickupDelivererId IS NOT NULL');
+    // 🏢 Limiter à l'ENTREPRISE ACTIVE (sauf SUPER_ADMIN qui voit tout)
+    const isSuperAdmin = actor?.role === UserRole.SUPER_ADMIN;
+    if (!isSuperAdmin && (actor as any)?.activeCompanyId) {
+      qb.andWhere('s.pickupCompanyId = :__activeCompanyId', { __activeCompanyId: (actor as any).activeCompanyId });
+    }
     if (query.deliverId) qb.andWhere('s.pickupDelivererId = :d', { d: query.deliverId });
     if (query.cityId) qb.andWhere('s.pickupCityId = :c', { c: query.cityId });
     if (query.status) qb.andWhere('s.status = :st', { st: String(query.status).toUpperCase() });

@@ -212,6 +212,7 @@ export class DeliveryController {
     ) {
         const lang = (user as any).preferredLanguage || this.extractLanguage(req);
         return this.branchDelivery.assignedPickups(
+            user,
             { deliverId, cityId, status, from, to, page: page ? Number(page) : undefined, limit: limit ? Number(limit) : undefined },
             lang,
         );
