@@ -1033,13 +1033,26 @@ export class ShipmentService {
         weight: Number(weight ?? 0),
       });
       const expected = Number(data.price);
-      if (dto.pickupPrice != null && Math.abs(Number(dto.pickupPrice) - expected) > 0.009) {
+      const tariffCurrency = String(data.currency ?? '').trim().toUpperCase();
+      const sentCurrency = String(dto.currency ?? '').trim().toUpperCase();
+      // ✅ On ne compare les montants que s'ils sont dans LA MÊME devise.
+      //    Le front affiche/convertit souvent le tarif dans la devise de l'opération
+      //    (ex. tarif 2 USD → 1240 XOF) : comparer 1240 à 2 en brut rejetterait à tort.
+      //    Devises différentes = montants incomparables → on ne bloque plus ici.
+      const sameCurrency = !sentCurrency || sentCurrency === tariffCurrency;
+      if (
+        sameCurrency &&
+        dto.pickupPrice != null &&
+        Math.abs(Number(dto.pickupPrice) - expected) > 0.009
+      ) {
         throw new BadRequestException(
           `Le prix de ramassage (${dto.pickupPrice}) ne correspond pas au tarif pour ${weight} kg : attendu ${expected} ${data.currency}.`,
         );
       }
+      // Même devise → on garde le tarif serveur (anti-fraude) si rien n'est envoyé.
+      // Devise différente → on garde le montant converti envoyé par le front.
       shipment.pickupPrice = dto.pickupPrice != null ? Number(dto.pickupPrice) : expected;
-      shipment.pickupCurrency = dto.currency ?? data.currency; // devise commune `currency`
+      shipment.pickupCurrency = sentCurrency || tariffCurrency; // devise commune `currency`
     } else if (dto.pickupPrice != null) {
       shipment.pickupPrice = Number(dto.pickupPrice);
       shipment.pickupCurrency = dto.currency ?? shipment.currency ?? 'USD';

@@ -68,13 +68,23 @@ export class ColisService {
         weight: Number(weight),
       });
       const expected = Number(data.price);
-      if (dto.pickupPrice != null && Math.abs(Number(dto.pickupPrice) - expected) > 0.009) {
+      const tariffCurrency = String(data.currency ?? '').trim().toUpperCase();
+      const sentCurrency = String(dto.pickupCurrency ?? '').trim().toUpperCase();
+      // ✅ On ne compare les montants que s'ils sont dans LA MÊME devise.
+      //    Le front convertit souvent le tarif dans la devise de l'opération
+      //    (ex. tarif 2 USD → 1240 XOF) : comparer 1240 à 2 rejetterait à tort.
+      const sameCurrency = !sentCurrency || sentCurrency === tariffCurrency;
+      if (
+        sameCurrency &&
+        dto.pickupPrice != null &&
+        Math.abs(Number(dto.pickupPrice) - expected) > 0.009
+      ) {
         throw new BadRequestException(
           `Le prix de ramassage (${dto.pickupPrice}) ne correspond pas au tarif pour ${weight} kg : attendu ${expected} ${data.currency}.`,
         );
       }
       out.pickupPrice = dto.pickupPrice != null ? Number(dto.pickupPrice) : expected;
-      out.pickupCurrency = dto.pickupCurrency ?? data.currency;
+      out.pickupCurrency = sentCurrency || tariffCurrency;
       out.pickupTariffId = data.tariffId;
     } else if (dto.pickupPrice != null) {
       // Pas de zone fournie → on garde le prix tel quel (sans validation tarifaire)
