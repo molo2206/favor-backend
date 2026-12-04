@@ -21,9 +21,11 @@ export function allowedShipmentCurrencies(): string[] {
 export function resolveShipmentCurrency(value: string | null | undefined, fallback?: string | null, message?: string): string {
   const raw = String(value ?? '').trim().toUpperCase();
   const c = raw || String(fallback ?? '').trim().toUpperCase() || DEFAULT_SHIPMENT_CURRENCY;
-  const allowed = allowedShipmentCurrencies();
-  if (!CURRENCY_CODE.test(c) || (allowed.length && !allowed.includes(c))) {
-    throw new BadRequestException(message || `Devise non acceptée : ${c}${allowed.length ? ` (acceptées : ${allowed.join(', ')})` : ''}`);
+  // ✅ On accepte TOUTE devise au format ISO à 3 lettres (ex. USD, CDF, XOF…).
+  //    La compatibilité devise ↔ opérateur/pays est validée au PAIEMENT (PawaPay + règle pays),
+  //    donc on ne bloque plus ici via une liste blanche statique.
+  if (!CURRENCY_CODE.test(c)) {
+    throw new BadRequestException(message || `Devise invalide : ${c} (code ISO à 3 lettres attendu, ex. USD, CDF, XOF).`);
   }
   return c;
 }
