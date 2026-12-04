@@ -218,12 +218,14 @@ export class PawapayService {
           `Paiement mobile money refusé : l'opérateur doit appartenir à votre pays (${(country as any).name || (country as any).code}).`,
         );
       }
-      // Devise cohérente avec l'opérateur (si connue)
+      // Devise : on ACCEPTE la devise envoyée. On journalise seulement un éventuel écart
+      //    (PawaPay validera lui-même la devise et renverra un échec si elle n'est pas supportée).
+      //    → pas de refus bloquant côté back sur la seule devise.
       const match = providers.find((p: any) => String(p.name).toUpperCase() === String(data.provider).toUpperCase());
       const currencies: string[] = Array.isArray(match?.currency) ? match.currency.map((c: any) => String(c).toUpperCase()) : [];
       if (currencies.length && data.currency && !currencies.includes(String(data.currency).toUpperCase())) {
-        throw new BadRequestException(
-          `Paiement mobile money refusé : devise (${data.currency}) incompatible avec l'opérateur de votre pays.`,
+        console.warn(
+          `[PawaPay] ⚠️ Devise ${data.currency} non listée pour ${data.provider} (${currencies.join(', ')}) — laissée à PawaPay.`,
         );
       }
     } catch (e) {

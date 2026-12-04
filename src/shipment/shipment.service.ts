@@ -1039,10 +1039,10 @@ export class ShipmentService {
         );
       }
       shipment.pickupPrice = dto.pickupPrice != null ? Number(dto.pickupPrice) : expected;
-      shipment.pickupCurrency = dto.pickupCurrency ?? data.currency;
+      shipment.pickupCurrency = dto.currency ?? data.currency; // devise commune `currency`
     } else if (dto.pickupPrice != null) {
       shipment.pickupPrice = Number(dto.pickupPrice);
-      shipment.pickupCurrency = dto.pickupCurrency ?? shipment.currency ?? 'USD';
+      shipment.pickupCurrency = dto.currency ?? shipment.currency ?? 'USD';
     }
 
     if (dto.pickupPaymentMethod) shipment.pickupPaymentMethod = dto.pickupPaymentMethod;
@@ -1087,7 +1087,8 @@ export class ShipmentService {
     if (!amount || amount <= 0) {
       throw new BadRequestException('Aucun montant de ramassage à payer.');
     }
-    const currency = shipment.pickupCurrency || shipment.currency || 'USD';
+    // ✅ Devise commune `currency` (comme partout), avec replis
+    const currency = dto.currency || shipment.currency || shipment.pickupCurrency || 'USD';
 
     if (method === PaymentMethod.FPAY) {
       if (!dto.pickupAccessToken) {
@@ -1166,7 +1167,8 @@ export class ShipmentService {
       : shipment.pickupPrice != null
         ? Number(shipment.pickupPrice)
         : 0;
-    const currency = shipment.pickupCurrency || shipment.currency || 'USD';
+    // ✅ Devise commune `currency` (comme partout), avec replis
+    const currency = dto.currency || shipment.currency || shipment.pickupCurrency || 'USD';
     const label = isSurchargePayment
       ? `Complément ramassage ${shipment.trackingNumber}`
       : `Ramassage colis ${shipment.trackingNumber}`;

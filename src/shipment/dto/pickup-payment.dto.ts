@@ -15,6 +15,9 @@ export class CollectShipmentPickupPaymentDto {
   @IsOptional() @IsString() provider?: string;
   @IsOptional() @IsString() phone?: string;
 
+  /** Devise du paiement (comme partout : `currency`). Repli sur la devise du colis. */
+  @IsOptional() @IsString() currency?: string;
+
   /** Référence de la transaction (auto-remplie pour F-Pay) */
   @IsOptional() @IsString() @MaxLength(100) reference?: string;
 }
