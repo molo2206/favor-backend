@@ -571,6 +571,20 @@ export class BranchDeliveryService {
     return shipment;
   }
 
+  /** Nom d'une ville (best-effort) pour enrichir les messages d'erreur. */
+  private async resolveCityName(cityId?: string | null): Promise<string> {
+    if (!cityId) return '';
+    try {
+      const r: Array<{ name: string }> = await this.shipmentRepo.manager.query(
+        'SELECT name FROM cities WHERE id = ? LIMIT 1',
+        [cityId],
+      );
+      return r?.[0]?.name || '';
+    } catch {
+      return '';
+    }
+  }
+
   /**
    * ✅ Livreurs éligibles pour le ramassage : ceux rattachés à une branche de la VILLE
    * de ramassage de l'expédition (même source que la notification/appel).
@@ -667,8 +681,15 @@ export class BranchDeliveryService {
     // Le livreur doit être éligible pour la ville de ramassage
     const cityIds = shipment.pickupCityId ? [shipment.pickupCityId] : [];
     const eligible = cityIds.length ? await this.rights({ userIds: [deliverId], cityIds }) : [];
-    if ((deliver as any).isActive === false || !eligible.length) {
+    if ((deliver as any).isActive === false) {
       throw new BadRequestException(this.t('delivery_branch.pickup_deliverer_not_eligible', lang));
+    }
+    if (!eligible.length) {
+      // ❌ Livreur pas rattaché à une branche de la ville de ramassage → message explicite
+      const city = await this.resolveCityName(shipment.pickupCityId);
+      throw new BadRequestException(
+        `${this.t('delivery_branch.pickup_deliverer_not_eligible', lang)}${city ? ` (${city})` : ''}`,
+      );
     }
 
     // Déjà pris par un AUTRE livreur ?
@@ -750,6 +771,106 @@ export class BranchDeliveryService {
   // ============================================================
   // 4. HISTORIQUE DU LIVREUR
   // ============================================================
+  /** Mise en forme d'un ramassage pour les listes. */
+  private mapPickup(s: Shipment, deliverer?: { fullName?: string | null; phone?: string | null } | null) {
+    return {
+      shipmentId: s.id,
+      trackingNumber: s.trackingNumber,
+      status: s.status,
+      pickupCityId: (s as any).pickupCityId ?? null,
+      pickupAssignedAt: (s as any).pickupAssignedAt ?? null,
+      delivererId: (s as any).pickupDelivererId ?? null,
+      assignedById: (s as any).pickupAssignedById ?? null,
+      selfAssigned: (s as any).pickupAssignedById === (s as any).pickupDelivererId,
+      createdAt: (s as any).createdAt ?? null,
+      sender: s.user ? { fullName: s.user.fullName, phone: s.user.phone } : null,
+      deliverer: deliverer ? { fullName: deliverer.fullName ?? null, phone: deliverer.phone ?? null } : undefined,
+    };
+  }
+
+  /**
+   * ✅ CÔTÉ LIVREUR : les ramassages qui LUI sont affectés (filtres statut/date, paginé).
+   */
+  async myPickups(
+    user: UserEntity,
+    query: { status?: string; from?: string; to?: string; page?: number; limit?: number },
+    lang = 'fr',
+  ) {
+    this.assertDeliverer(user, lang);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const qb = this.shipmentRepo
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.user', 'sender')
+      .where('s.pickupDelivererId = :me', { me: user.id });
+    if (query.status) qb.andWhere('s.status = :st', { st: String(query.status).toUpperCase() });
+    if (query.from) qb.andWhere('s.pickupAssignedAt >= :from', { from: new Date(`${String(query.from).slice(0, 10)}T00:00:00`) });
+    if (query.to) qb.andWhere('s.pickupAssignedAt < DATE_ADD(:to, INTERVAL 1 DAY)', { to: String(query.to).slice(0, 10) });
+
+    const [items, total] = await qb
+      .orderBy('s.pickupAssignedAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      message: this.t('delivery_branch.history', lang),
+      data: {
+        items: items.map((s) => this.mapPickup(s)),
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  /**
+   * ✅ CÔTÉ ADMIN : tous les ramassages AFFECTÉS (optionnellement filtrés par livreur, ville, statut).
+   *    Inclut le nom du livreur affecté.
+   */
+  async assignedPickups(
+    query: { deliverId?: string; cityId?: string; status?: string; from?: string; to?: string; page?: number; limit?: number },
+    lang = 'fr',
+  ) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const qb = this.shipmentRepo
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.user', 'sender')
+      .where('s.pickupDelivererId IS NOT NULL');
+    if (query.deliverId) qb.andWhere('s.pickupDelivererId = :d', { d: query.deliverId });
+    if (query.cityId) qb.andWhere('s.pickupCityId = :c', { c: query.cityId });
+    if (query.status) qb.andWhere('s.status = :st', { st: String(query.status).toUpperCase() });
+    if (query.from) qb.andWhere('s.pickupAssignedAt >= :from', { from: new Date(`${String(query.from).slice(0, 10)}T00:00:00`) });
+    if (query.to) qb.andWhere('s.pickupAssignedAt < DATE_ADD(:to, INTERVAL 1 DAY)', { to: String(query.to).slice(0, 10) });
+
+    const [items, total] = await qb
+      .orderBy('s.pickupAssignedAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    // Noms des livreurs affectés (en un seul lot)
+    const delivererIds = [...new Set(items.map((s) => (s as any).pickupDelivererId).filter(Boolean))];
+    const delivererMap = new Map<string, { fullName?: string | null; phone?: string | null }>();
+    if (delivererIds.length) {
+      const users = await this.userRepo.find({ where: { id: In(delivererIds) } });
+      for (const u of users) delivererMap.set(u.id, { fullName: u.fullName, phone: u.phone });
+    }
+
+    return {
+      message: this.t('delivery_branch.history', lang),
+      data: {
+        items: items.map((s) => this.mapPickup(s, delivererMap.get((s as any).pickupDelivererId) ?? null)),
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
   async history(user: UserEntity, query: { status?: string; from?: string; to?: string; page?: number; limit?: number }, lang = 'fr') {
     this.assertDeliverer(user, lang);
     const page = Math.max(1, Number(query.page) || 1);

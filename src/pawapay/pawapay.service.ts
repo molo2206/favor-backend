@@ -732,6 +732,39 @@ export class PawapayService {
   // }
   private ipCache = new Map<string, any>();
 
+  /**
+   * ✅ Résout le code pays ISO-2 d'une IP en interrogeant plusieurs fournisseurs à la suite.
+   *    On s'arrête au premier qui répond ; renvoie null si TOUS échouent (alors seulement
+   *    l'appelant retombe sur le pays par défaut). Aucun fournisseur ne nécessite de clé.
+   */
+  private async resolveCountryIsoByIp(ip: string): Promise<string | null> {
+    const providers: Array<{ url: string; pick: (d: any) => string | undefined }> = [
+      // ipapi.co (ISO-2) — peut être RateLimited
+      { url: `https://ipapi.co/${ip}/json/`, pick: (d) => (d?.error ? undefined : d?.country_code || d?.country) },
+      // ipwho.is (ISO-2) — gratuit, sans clé
+      { url: `https://ipwho.is/${ip}`, pick: (d) => (d?.success === false ? undefined : d?.country_code) },
+      // geojs.io (ISO-2) — gratuit, sans clé
+      { url: `https://get.geojs.io/v1/ip/country/${ip}.json`, pick: (d) => d?.country },
+      // ip-api.com (ISO-2) — gratuit (HTTP uniquement en offre gratuite)
+      { url: `http://ip-api.com/json/${ip}?fields=status,countryCode`, pick: (d) => (d?.status === 'success' ? d?.countryCode : undefined) },
+    ];
+
+    for (const p of providers) {
+      try {
+        const resp = await firstValueFrom(this.httpService.get(p.url, { timeout: 4000 }));
+        const iso = p.pick(resp.data);
+        if (iso && typeof iso === 'string' && iso.trim().length === 2) {
+          console.log(`[PawaPay] Pays IP via ${p.url} → ${iso}`);
+          return iso.trim().toUpperCase();
+        }
+        console.warn(`[PawaPay] Fournisseur IP sans résultat (${p.url})`);
+      } catch (e: any) {
+        console.warn(`[PawaPay] Fournisseur IP échec (${p.url}): ${e?.response?.status || e?.message}`);
+      }
+    }
+    return null;
+  }
+
   async getCountryByCode(ip: string) {
     try {
       // ✅ Vérifier le cache
@@ -758,21 +791,8 @@ export class PawapayService {
 
       console.log(`[PawaPay] Récupération du pays pour l'IP: ${ip}`);
 
-      // ✅ Appel à l'API ipapi
-      const response = await firstValueFrom(
-        this.httpService.get(`https://ipapi.co/${ip}/json/`, {
-          timeout: 5000,
-        }),
-      );
-
-      if (response.data?.error) {
-        console.warn('[PawaPay] ipapi limité:', response.data);
-        const defaultCountry = await this.getDefaultCountry();
-        this.ipCache.set(ip, defaultCountry);
-        return defaultCountry;
-      }
-
-      const countryIso = response.data?.country;
+      // ✅ Chaîne de repli multi-fournisseurs (évite l'échec total quand ipapi.co est RateLimited)
+      const countryIso = await this.resolveCountryIsoByIp(ip);
       console.log(`[PawaPay] Pays détecté par IP: ${countryIso}`);
 
       if (!countryIso) {

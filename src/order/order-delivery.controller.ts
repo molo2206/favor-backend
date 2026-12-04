@@ -175,6 +175,48 @@ export class DeliveryController {
         return this.branchDelivery.takePickup(shipmentId, user, lang);
     }
 
+    /** ✅ LE LIVREUR : ses ramassages AFFECTÉS (filtres statut/date, paginé). */
+    @Get('pickups/mine')
+    @UseGuards(AuthentificationGuard)
+    async myPickups(
+        @Req() req: Request,
+        @CurrentUser() user: UserEntity,
+        @Query('status') status?: string,
+        @Query('from') from?: string,
+        @Query('to') to?: string,
+        @Query('page') page?: string,
+        @Query('limit') limit?: string,
+    ) {
+        const lang = (user as any).preferredLanguage || this.extractLanguage(req);
+        return this.branchDelivery.myPickups(
+            user,
+            { status, from, to, page: page ? Number(page) : undefined, limit: limit ? Number(limit) : undefined },
+            lang,
+        );
+    }
+
+    /** ✅ ADMIN : ramassages affectés (filtres livreur/ville/statut/date, paginé). */
+    @Get('pickups/assigned')
+    @UseGuards(AuthentificationGuard, CompanyPermissionsGuard)
+    @Permissions({ resource: 'RAMASSAGE', action: 'canManage' })
+    async assignedPickups(
+        @Req() req: Request,
+        @CurrentUser() user: UserEntity,
+        @Query('deliverId') deliverId?: string,
+        @Query('cityId') cityId?: string,
+        @Query('status') status?: string,
+        @Query('from') from?: string,
+        @Query('to') to?: string,
+        @Query('page') page?: string,
+        @Query('limit') limit?: string,
+    ) {
+        const lang = (user as any).preferredLanguage || this.extractLanguage(req);
+        return this.branchDelivery.assignedPickups(
+            { deliverId, cityId, status, from, to, page: page ? Number(page) : undefined, limit: limit ? Number(limit) : undefined },
+            lang,
+        );
+    }
+
     // ============================================================
     // 1️⃣ LIVREUR — CONNECTER À LA ROOM (REST → info WebSocket)
     // ============================================================
