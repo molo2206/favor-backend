@@ -14,6 +14,7 @@
   "user.password_updated": "Nenosiri limebadilishwa kwa mafanikio.",
   "user.user_not_found": "Mtumiaji hapatikani.",
   "user.account_deleted": "Akaunti hii imefutwa.",
+  "user.account_disabled": "Akaunti yako imezimwa. Tafadhali wasiliana na msimamizi.",
   "user.password_incorrect": "Nenosiri si sahihi.",
   "user.login_success": "Kuingia kumefanikiwa!",
   "user.google_account_created": "Akaunti imeundwa na kuingia kumefanikiwa kupitia Google.",

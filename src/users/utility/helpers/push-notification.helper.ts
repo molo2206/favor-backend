@@ -45,10 +45,20 @@ export class PushNotificationHelper {
         console.log(`[PushHelper] Push notifications disabled for user ${userId}`);
         return;
       }
+      // ✅ On transmet le payload NORMALISÉ pour que le front ouvre directement la bonne page
+      //    (type, category, referenceId/Type, deepLink/link, country, image…), pas seulement entity/entityId.
       const filteredData: Record<string, string> = {};
       if (data) {
-        if (data.entity) filteredData.entity = data.entity;
-        if (data.entityId) filteredData.entityId = data.entityId;
+        const allow = [
+          'entity', 'entityId',
+          'type', 'category', 'referenceType', 'referenceId',
+          'deepLink', 'link', 'country', 'image', 'action', 'count',
+        ];
+        for (const k of allow) {
+          if (data[k] !== undefined && data[k] !== null && data[k] !== '') {
+            filteredData[k] = String(data[k]);
+          }
+        }
       }
       await this.fcmService.sendPushNotification(
         userId,

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { ListingType } from 'src/products/enum/listing-type.enum';
+import { NotificationIntelligenceService } from 'src/notification/notification-intelligence.service';
 import { OrderNotificationHelper } from 'src/notification/utils/order-notification.helper';
 import { OrderCallService } from './order-call.service';
 import { UserPaymentMethodsService } from 'src/users/payment-methods/user-payment-methods.service';
@@ -150,6 +151,9 @@ export class OrderService {
     private readonly smsService: SmsService,
     private readonly smsQuotaService: SmsQuotaService,
     private readonly productAttributeService: ProductAttributeService, // ✅ variations / attributs choisis
+
+    // 🌍 Historique géographique (Phase 3) — best-effort, ne bloque jamais la commande
+    private readonly notifIntel: NotificationIntelligenceService,
   ) { }
 
   private getUserLanguage(user: UserEntity): string {
@@ -818,6 +822,19 @@ export class OrderService {
     this.processOrderNotifications(finalOrder, subOrders, user, order, paymentQrCode, groupedByCompany, provider, lang).catch((err) =>
       console.error('Erreur notifications:', err),
     );
+
+    // 🌍 Capture géographique (Phase 3) : pays des vendeurs de la commande (best-effort, ne bloque jamais)
+    try {
+      const seenCountries = new Set<string>();
+      for (const s of subOrders || []) {
+        const cid = (s as any)?.company?.countryId;
+        if (cid && !seenCountries.has(cid)) {
+          seenCountries.add(cid);
+          void this.notifIntel.recordCountry(user.id, String(cid), 'order');
+        }
+      }
+    } catch { /* best-effort */ }
+
     return finalOrder;
   }
 

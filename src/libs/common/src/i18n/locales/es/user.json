@@ -14,6 +14,7 @@
   "user.password_updated": "Contraseña actualizada con éxito.",
   "user.user_not_found": "Usuario no encontrado.",
   "user.account_deleted": "Esta cuenta ha sido eliminada.",
+  "user.account_disabled": "Su cuenta ha sido desactivada. Póngase en contacto con el administrador.",
   "user.password_incorrect": "Contraseña incorrecta.",
   "user.login_success": "¡Inicio de sesión exitoso!",
   "user.google_account_created": "Cuenta creada e inicio de sesión exitoso vía Google.",

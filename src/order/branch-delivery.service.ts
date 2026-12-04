@@ -721,6 +721,26 @@ export class BranchDeliveryService {
         };
         await this.notificationsService.sendAndSaveNotification(deliver.id, title, body, NotificationType.DELIVERY_NEW_ORDER, data);
         this.gateway.server?.to(deliver.id).emit('pickup:assigned', data);
+
+        // 📞 AFFECTATION : on fait SONNER le livreur retenu comme un appel (comme à la création)
+        if (this.ringDeliverers) {
+          const reached = await this.orderCalls.ring(
+            [deliver.id],
+            shipment.id,
+            title,
+            body,
+            {
+              action: 'PICKUP_ASSIGNED',
+              audience: 'deliverer',
+              trackingNumber: shipment.trackingNumber,
+              city: (shipment as any).pickupCityName || '',
+              canTake: 'false', // déjà affecté à CE livreur
+            },
+            undefined,
+            'pickup',
+          );
+          this.logger.log(`📞 Ramassage ${shipment.trackingNumber} : affectation → appel du livreur (${reached.length ? 'OK' : 'injoignable'})`);
+        }
       }
     } catch (e: any) {
       this.logger.warn(`Après prise du ramassage ${shipment.trackingNumber} : ${e?.message}`);

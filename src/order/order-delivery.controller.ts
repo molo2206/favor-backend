@@ -131,9 +131,10 @@ export class DeliveryController {
     // ============================================================
     // 📦 RAMASSAGE D'UNE EXPÉDITION (shipment)
     // ============================================================
-    /** Livreurs éligibles pour le ramassage (livreurs d'une branche de la ville de ramassage). */
+    /** Livreurs éligibles pour le ramassage (livreurs d'une branche de la ville de ramassage). Admin : permission RAMASSAGE. */
     @Get('pickups/:shipmentId/deliverers')
-    @UseGuards(AuthentificationGuard)
+    @UseGuards(AuthentificationGuard, CompanyPermissionsGuard)
+    @Permissions({ resource: 'RAMASSAGE', action: 'canManage' })
     async pickupDeliverers(
         @Req() req: Request,
         @Param('shipmentId') shipmentId: string,
@@ -144,10 +145,10 @@ export class DeliveryController {
         return this.branchDelivery.pickupDeliverers(shipmentId, user, { search }, lang);
     }
 
-    /** ✅ CÔTÉ ADMIN — affecter le ramassage à un livreur (SUPER_ADMIN partout ; ADMIN selon permission LOGISTICS). */
+    /** ✅ CÔTÉ ADMIN — affecter le ramassage à un livreur (SUPER_ADMIN partout ; ADMIN selon permission RAMASSAGE). */
     @Post('pickups/:shipmentId/assign')
     @UseGuards(AuthentificationGuard, CompanyPermissionsGuard)
-    @Permissions({ resource: 'LOGISTICS', action: 'canManage' })
+    @Permissions({ resource: 'RAMASSAGE', action: 'canManage' })
     @HttpCode(HttpStatus.OK)
     async assignPickup(
         @Req() req: Request,

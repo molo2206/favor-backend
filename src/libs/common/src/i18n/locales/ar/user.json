@@ -14,6 +14,7 @@
   "user.password_updated": "تم تحديث كلمة المرور بنجاح.",
   "user.user_not_found": "المستخدم غير موجود.",
   "user.account_deleted": "تم حذف هذا الحساب.",
+  "user.account_disabled": "تم تعطيل حسابك. يرجى التواصل مع المسؤول.",
   "user.password_incorrect": "كلمة مرور غير صحيحة.",
   "user.login_success": "تم تسجيل الدخول بنجاح!",
   "user.google_account_created": "تم إنشاء الحساب وتسجيل الدخول بنجاح عبر Google.",

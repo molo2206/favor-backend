@@ -1,4 +1,5 @@
 import { BranchStockService } from 'src/branch-stock/branch-stock.service';
+import { NotificationIntelligenceService } from 'src/notification/notification-intelligence.service';
 ﻿/* eslint-disable @typescript-eslint/no-unused-vars */
 import {
   BadRequestException,
@@ -123,6 +124,9 @@ export class ShipmentService {
     private readonly smsQuotaService: SmsQuotaService,
 
     private readonly branchStockService: BranchStockService, // ✅ stock des branches
+
+    // 🌍 Historique géographique (Phase 3) — best-effort, ne bloque jamais
+    private readonly notifIntel: NotificationIntelligenceService,
   ) { }
 
   // ----------------------------------------------------------------------
@@ -935,6 +939,11 @@ export class ShipmentService {
     }
 
     const savedShipment = await this.shipmentRepo.save(shipment);
+
+    // 🌍 Capture géographique (Phase 3) : pays d'origine du colis (best-effort, ne bloque jamais)
+    if (currentUser?.id && savedShipment.pickupCountryId) {
+      void this.notifIntel.recordCountry(currentUser.id, savedShipment.pickupCountryId, 'shipment_from');
+    }
 
     if (!description || external_quantity === undefined) {
       throw new BadRequestException(

@@ -61,6 +61,39 @@ export class UserSettingsEntity {
   @Column({ name: 'last_marketing_push_at', type: 'datetime', nullable: true })
   lastMarketingPushAt?: Date | null;
 
+  // ============================================================
+  // ✅ Préférences PAR CATÉGORIE (notifications commerciales)
+  //    Chaque interrupteur affine `marketing_notifications` par service.
+  //    Les notifications TRANSACTIONNELLES (suivi de commande/colis, etc.) ne sont PAS
+  //    concernées par ces interrupteurs.
+  // ============================================================
+  @Column({ name: 'notif_ecommerce', type: 'boolean', default: true })
+  notifEcommerce: boolean; // produits, nouveautés, favoris, recommandations
+
+  @Column({ name: 'notif_food', type: 'boolean', default: true })
+  notifFood: boolean; // restauration
+
+  @Column({ name: 'notif_parcel', type: 'boolean', default: true })
+  notifParcel: boolean; // colis / logistique (offres)
+
+  @Column({ name: 'notif_transport', type: 'boolean', default: true })
+  notifTransport: boolean; // voyages, taxi, courses, voitures
+
+  @Column({ name: 'notif_lodging', type: 'boolean', default: true })
+  notifLodging: boolean; // hébergement / hôtels
+
+  @Column({ name: 'notif_services', type: 'boolean', default: true })
+  notifServices: boolean; // services & prestataires
+
+  @Column({ name: 'notif_promotions', type: 'boolean', default: true })
+  notifPromotions: boolean; // promotions & réductions
+
+  @Column({ name: 'notif_new_products', type: 'boolean', default: true })
+  notifNewProducts: boolean; // nouveaux produits
+
+  @Column({ name: 'notif_recommendations', type: 'boolean', default: true })
+  notifRecommendations: boolean; // recommandations personnalisées
+
   @CreateDateColumn({
     name: 'created_at',
     type: 'timestamp',

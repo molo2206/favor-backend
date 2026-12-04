@@ -952,6 +952,13 @@ export class UsersService {
       );
     }
 
+    // 🚫 Compte désactivé (isActive = false) : message DISTINCT de la suppression.
+    if (authUser.isActive === false) {
+      throw new ForbiddenException(
+        await this.i18n.translate('user.account_disabled', lang),
+      );
+    }
+
     console.time('⏱️ 2. bcrypt');
     const isPasswordValid = await bcrypt.compare(
       userSignInDto.password,

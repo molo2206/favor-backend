@@ -1,6 +1,5 @@
 // cron.module.ts
 import { Module } from '@nestjs/common';
-import { ScheduleModule } from '@nestjs/schedule';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PushNotificationCronService } from './push-notification-cron.service';
 import { DeviceToken } from '../firebase/entities/device-token.entity';
@@ -24,10 +23,13 @@ import { RoomAvailability } from 'src/HotelRoomAvailability/entity/RoomAvailabil
 import { Reservation } from 'src/HotelRoomAvailability/entity/Reservation.entity';
 import { NotificationsModule } from '../notification/notifications.module';
 import { SmsModule } from 'src/users/utility/sms/sms.module';
+import { UserNotification } from '../firebase/entities/user-notification.entity';
+// 🧠 NotificationIntelligenceService vient du module GLOBAL NotificationIntelligenceModule.
 
 @Module({
     imports: [
-        ScheduleModule.forRoot(),
+        // ⚠️ ScheduleModule.forRoot() est déjà importé UNE SEULE FOIS dans AppModule.
+        //    Le réimporter ici créait un 2ᵉ orchestrateur et empêchait le montage fiable des tâches.
         TypeOrmModule.forFeature([
             DeviceToken,
             Wishlist,
@@ -44,9 +46,10 @@ import { SmsModule } from 'src/users/utility/sms/sms.module';
             Service,
             RoomAvailability,
             Reservation,
+            UserNotification,
         ]),
         NotificationsModule,
-        SmsModule, 
+        SmsModule,
     ],
     providers: [
         PushNotificationCronService,

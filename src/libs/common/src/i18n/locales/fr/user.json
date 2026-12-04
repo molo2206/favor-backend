@@ -14,6 +14,7 @@
   "user.password_updated": "Mot de passe mis à jour avec succès.",
   "user.user_not_found": "Aucun utilisateur trouvé.",
   "user.account_deleted": "Ce compte a été supprimé.",
+  "user.account_disabled": "Votre compte a été désactivé. Veuillez contacter l'administrateur.",
   "user.password_incorrect": "Mot de passe incorrect.",
   "user.login_success": "Connexion réussie !",
   "user.google_account_created": "Compte créé et connexion réussie via Google.",

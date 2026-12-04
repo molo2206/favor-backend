@@ -25,6 +25,8 @@ import { PrestataireEntity } from 'src/service/entities/prestataires.entity';
 import { ReservationStatus as HotelReservationStatus } from 'src/HotelRoomAvailability/enum/reservation-room.enum';
 import { PrestataireStatus } from 'src/service/enum/prestataire-status.enum';
 import { NotificationsService } from '../notification/notifications.service';
+import { NotificationIntelligenceService } from '../notification/notification-intelligence.service';
+import { UserNotification } from '../firebase/entities/user-notification.entity';
 import { UserRole } from '../users/enum/user-role-enum';
 import { CompanyType } from '../company/enum/type.company.enum';
 
@@ -434,15 +436,63 @@ export class PushNotificationCronService {
             this.logger.error(`[safeSendNotification] Notification ignorée pour user ${userId}: title="${title}", body="${body}"`);
             return;
         }
-        await this.pushNotificationHelper.sendAll({
-            userId,
-            pushTitle: title,
-            pushBody: body,
-            imageUrl,
-            pushData,
-            // ✅ Seulement les applications clients (mobile, web) — pas driver, admin, group
-            pushChannels: CRON_PUSH_CHANNELS,
-        });
+
+        // 🧠 Payload NORMALISÉ (type, category, referenceId/Type, deepLink, country, createdAt…)
+        const entity = pushData?.entity;
+        const { data, meta } = this.intel.buildPushData(entity, pushData || {});
+        if (imageUrl) data.image = imageUrl;
+        const referenceId = data.referenceId || null;
+        const country = data.country || null;
+
+        // 🔁 IDEMPOTENCE : déjà envoyée aujourd'hui pour ce même événement ?
+        const dedupKey = this.intel.dedupKeyFor(entity, referenceId || undefined);
+        if (await this.intel.alreadySent(userId, dedupKey)) {
+            this.logger.log(`[dedup] notification déjà envoyée (${userId}, ${dedupKey})`);
+            return;
+        }
+
+        try {
+            await this.pushNotificationHelper.sendAll({
+                userId,
+                pushTitle: title,
+                pushBody: body,
+                imageUrl,
+                pushData: data,
+                // ✅ Seulement les applications clients (mobile, web) — pas driver, admin, group
+                pushChannels: CRON_PUSH_CHANNELS,
+            });
+
+            // 🗂️ Centre de notifications (ouverture directe via type + data), sans effet de bord WhatsApp
+            if (this.saveInApp) {
+                try {
+                    await this.userNotificationRepository.save(
+                        this.userNotificationRepository.create({
+                            userId,
+                            title,
+                            body,
+                            type: meta.type,
+                            data: JSON.stringify(data),
+                            hasSeen: false,
+                            channels: CRON_PUSH_CHANNELS.join(','),
+                        }),
+                    );
+                } catch (e: any) {
+                    this.logger.warn(`[in-app] ${userId}: ${e?.message}`);
+                }
+            }
+
+            // 📜 Journal + marquage idempotence
+            await this.intel.record({
+                userId, dedupKey, meta, referenceId, country,
+                channels: CRON_PUSH_CHANNELS, title, status: 'SENT',
+            });
+        } catch (e: any) {
+            await this.intel.record({
+                userId, dedupKey, meta, referenceId, country,
+                channels: CRON_PUSH_CHANNELS, title, status: 'FAILED', error: e?.message,
+            });
+            this.logger.error(`[push] échec d'envoi pour ${userId}: ${e?.message}`);
+        }
     }
 
     // ============================================================
@@ -567,6 +617,17 @@ export class PushNotificationCronService {
         pushData?: Record<string, string>,
     ): Promise<boolean> {
         if (!title || !body) return false;
+        // 🎚️ PHASE 4 — préférence PAR CATÉGORIE : respecte l'interrupteur du service concerné
+        //    (ecommerce, food, parcel, transport, lodging, services, promotions…).
+        const { category } = this.intel.metaForEntity(pushData?.entity);
+        // ⚡ Réglages déjà chargés par marketingAudience → aucune requête supplémentaire ; repli sinon.
+        const allowed = (user as any).settings
+            ? this.intel.categoryAllowedFromSettings((user as any).settings, category)
+            : await this.intel.categoryAllowed(user.id, category);
+        if (!allowed) {
+            this.logger.log(`[pref] ${user.id} a désactivé la catégorie "${category}" — notification ignorée`);
+            return false;
+        }
         await this.safeSendNotification(user.id, title, body, imageUrl, pushData);
         await this.markMarketingSent(user.id);
         return true;
@@ -703,11 +764,19 @@ export class PushNotificationCronService {
         private prestataireRepository: Repository<PrestataireEntity>,
         private pushNotificationHelper: PushNotificationHelper,
         private notificationsService: NotificationsService,
+        private readonly intel: NotificationIntelligenceService, // 🧠 moteur intelligent (payload/déduplication/journal/géo)
+        @InjectRepository(UserNotification)
+        private userNotificationRepository: Repository<UserNotification>, // 🗂️ centre de notifications
     ) { }
 
+    /** false dans le .env (PUSH_CRON_SAVE_INAPP=false) pour ne pas alimenter le centre de notifications. */
+    private get saveInApp(): boolean {
+        return String(process.env.PUSH_CRON_SAVE_INAPP ?? 'true').toLowerCase() !== 'false';
+    }
+
     // ==================== RAPPEL WISHLIST (9h et 18h) ====================
-    @Cron(CronExpression.EVERY_DAY_AT_9AM)
-    @Cron('0 18 * * *')
+    // ⚠️ Une SEULE expression (9h ET 18h) : empiler deux @Cron écrase le premier.
+    @Cron('0 9,18 * * *', { name: 'remindWishlistProducts' })
     async remindWishlistProducts() {
         if (this.isRunningWishlist) {
             this.logger.warn('remindWishlistProducts already running, skipping');
@@ -2100,8 +2169,8 @@ export class PushNotificationCronService {
     }
 
     // ==================== RAPPEL PRODUITS LES PLUS COMMANDÉS (11h et 20h) ====================
-    @Cron('0 11 * * *')
-    @Cron('0 20 * * *')
+    // ⚠️ Une SEULE expression (11h ET 20h) : empiler deux @Cron écrase le premier.
+    @Cron('0 11,20 * * *', { name: 'remindMostOrderedProducts' })
     async remindMostOrderedProducts() {
         if (this.isRunningFrequentProducts) {
             this.logger.warn('remindMostOrderedProducts already running, skipping');

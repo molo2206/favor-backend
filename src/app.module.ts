@@ -99,6 +99,7 @@ import { CompanyTariffModule } from './company_tariff/company-tariff.module';
 import { PickupTariffModule } from './pickup-tariff/pickup-tariff.module';
 import { PushNotificationCronModule } from './cron/push-notification-cron.module';
 import { CronModule } from './cron/cron.module';
+import { NotificationIntelligenceModule } from './notification/notification-intelligence.module';
 import { MealsModule } from './voyage/meal/meals.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { I18nModule } from './libs/common/src';
@@ -265,6 +266,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     CompanyHasResourceModule,
     CompanyTariffModule,
     PickupTariffModule,
+    NotificationIntelligenceModule, // 🧠 moteur notifications (global) — doit précéder ses consommateurs
     PushNotificationCronModule,
     CronModule,
     MealsModule,
