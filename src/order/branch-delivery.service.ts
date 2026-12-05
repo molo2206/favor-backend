@@ -177,6 +177,17 @@ export class BranchDeliveryService {
       .filter((r) => r.cityId && r.canRead);
   }
 
+  /**
+   * ✅ Cet utilisateur est-il éligible au RAMASSAGE sur l'une de ces villes ?
+   *    Vrai s'il possède la permission PICKUP sur une branche active de ces villes,
+   *    quel que soit son rôle (livreur, collaborateur…). `cityIds` vide → false.
+   */
+  async isPickupEligible(userId: string, cityIds: string[]): Promise<boolean> {
+    if (!userId || !cityIds?.length) return false;
+    const rows = await this.rights({ userIds: [userId], cityIds, resources: this.pickupResources });
+    return rows.length > 0;
+  }
+
   /** Branches (et villes) d'un livreur, avec ses droits */
   async scope(userId: string) {
     const rights = await this.rights({ userIds: [userId] });

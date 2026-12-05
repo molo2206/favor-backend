@@ -1259,9 +1259,17 @@ export class ShipmentService {
     const shipment = await this.shipmentRepo.findOne({ where: { id: shipmentId } });
     if (!shipment) throw new NotFoundException('Colis introuvable.');
 
-    // Constat du poids : le livreur (DELIVER), ou le SUPER_ADMIN (tous droits).
+    // Constat du poids : le SUPER_ADMIN, le livreur de rôle DELIVER, le livreur ASSIGNÉ
+    // à ce ramassage, ou tout collaborateur ayant la permission PICKUP sur la ville du ramassage
+    // (le livreur peut faire le ramassage via la permission sans porter le rôle global DELIVER).
     const isSuperAdmin = currentUser.role === UserRole.SUPER_ADMIN;
-    if (currentUser.role !== UserRole.DELIVER && !isSuperAdmin) {
+    const isAssignedDeliverer =
+      !!shipment.pickupDelivererId && shipment.pickupDelivererId === currentUser.id;
+    let allowed = isSuperAdmin || isAssignedDeliverer || currentUser.role === UserRole.DELIVER;
+    if (!allowed && shipment.pickupCityId) {
+      allowed = await this.branchDeliveryService.isPickupEligible(currentUser.id, [shipment.pickupCityId]);
+    }
+    if (!allowed) {
       throw new ForbiddenException('Seul un livreur ou un super administrateur peut constater le poids.');
     }
     if (!shipment.pickupEnabled) {
