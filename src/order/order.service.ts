@@ -3233,12 +3233,34 @@ export class OrderService {
   //   return new PaginatedResponseDto(orders, total, page, limit);
   // }
 
+  /**
+   * ✅ Bornes de journée (UTC) à partir d'une date locale « AAAA-MM-JJ ».
+   *    Le fuseau local par défaut est UTC+1 (Cotonou / Kinshasa) ; surchargable via
+   *    ORDERS_DATE_UTC_OFFSET_HOURS. On convertit le début/fin du jour LOCAL en instant
+   *    UTC, car `createdAt` est stocké en UTC → plus de décalage d'un jour.
+   */
+  private dayBoundaryUtc(dateStr?: string, endOfDay = false): Date | null {
+    if (!dateStr) return null;
+    const m = String(dateStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return null;
+    const [, y, mo, d] = m;
+    const offsetH = Number(process.env.ORDERS_DATE_UTC_OFFSET_HOURS ?? 1) || 0;
+    const hh = endOfDay ? 23 : 0;
+    const mm = endOfDay ? 59 : 0;
+    const ss = endOfDay ? 59 : 0;
+    const ms = endOfDay ? 999 : 0;
+    const utcMs = Date.UTC(+y, +mo - 1, +d, hh, mm, ss, ms) - offsetH * 3600 * 1000;
+    return new Date(utcMs);
+  }
+
   async findByType(
     user: UserEntity,
     type?: string,
     page: number = 1,
     limit: number = 10,
     langHeader?: string,
+    createdAtFrom?: string,
+    createdAtTo?: string,
   ): Promise<{ message: string; data: PaginatedResponseDto<OrderEntity> }> {
     const lang = langHeader || this.getUserLanguage(user);
 
@@ -3351,6 +3373,20 @@ export class OrderService {
       console.log('✅ Filtre appliqué: ville =', userCityId);
     } else {
       console.log('⚠️ Type non filtrable - pas de filtre supplémentaire');
+    }
+
+    // ✅ Filtre DATE (côté serveur) : createdAt entre le début et la fin du jour LOCAL (UTC+1).
+    const fromDate = this.dayBoundaryUtc(createdAtFrom, false);
+    const toDate = this.dayBoundaryUtc(createdAtTo, true);
+    if (fromDate && toDate) {
+      query.andWhere('order.createdAt BETWEEN :cFrom AND :cTo', { cFrom: fromDate, cTo: toDate });
+      console.log('✅ Filtre date:', fromDate.toISOString(), '→', toDate.toISOString());
+    } else if (fromDate) {
+      query.andWhere('order.createdAt >= :cFrom', { cFrom: fromDate });
+      console.log('✅ Filtre date ≥', fromDate.toISOString());
+    } else if (toDate) {
+      query.andWhere('order.createdAt <= :cTo', { cTo: toDate });
+      console.log('✅ Filtre date ≤', toDate.toISOString());
     }
 
     const skip = (page - 1) * limit;

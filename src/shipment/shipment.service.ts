@@ -1103,6 +1103,8 @@ export class ShipmentService {
     // ✅ Devise commune `currency` (comme partout), avec replis
     const currency = dto.currency || shipment.currency || shipment.pickupCurrency || 'USD';
 
+    shipment.pickupPaymentMethod = method;
+
     if (method === PaymentMethod.FPAY) {
       if (!dto.pickupAccessToken) {
         throw new BadRequestException('access_token F-Pay requis pour payer le ramassage.');
@@ -1120,30 +1122,51 @@ export class ShipmentService {
       if (resp?.data?.transaction?.status !== 'SUCCESS') {
         throw new BadRequestException("Paiement F-Pay du ramassage échoué : le colis n'a pas été créé.");
       }
+      // F-Pay est synchrone : succès = frais de ramassage réglé.
       shipment.pickupPaymentReference = resp?.data?.transaction?.reference ?? null;
-    } else {
-      // MOBILE_MONEY
-      if (!dto.pickupProvider || !dto.pickupPhone) {
-        throw new BadRequestException('Opérateur (provider) et numéro (phone) Mobile Money requis pour payer le ramassage.');
-      }
-      const result: any = await this.pawapayService.createDepositSimple({
-        amount: String(amount),
-        currency,
-        provider: dto.pickupProvider,
-        phone: dto.pickupPhone,
-      });
-      if (!result?.success) {
-        throw new BadRequestException(
-          result?.message || "Paiement Mobile Money du ramassage échoué : le colis n'a pas été créé.",
-        );
-      }
-      shipment.pickupPaymentReference = result?.deposit?.depositId ?? null;
+      shipment.pickupPaymentStatus = ShipmentPickupPaymentStatus.PAID;
+      shipment.pickupPaidAt = new Date();
+      return;
     }
 
-    // Paiement réussi → frais de ramassage réglé
-    shipment.pickupPaymentMethod = method;
-    shipment.pickupPaymentStatus = ShipmentPickupPaymentStatus.PAID;
-    shipment.pickupPaidAt = new Date();
+    // MOBILE_MONEY
+    if (!dto.pickupProvider || !dto.pickupPhone) {
+      throw new BadRequestException('Opérateur (provider) et numéro (phone) Mobile Money requis pour payer le ramassage.');
+    }
+    const result: any = await this.pawapayService.createDepositSimple({
+      amount: String(amount),
+      currency,
+      provider: dto.pickupProvider,
+      phone: dto.pickupPhone,
+    });
+    shipment.pickupPaymentReference = result?.deposit?.depositId ?? null;
+
+    // ✅ MÊME LOGIQUE QUE LES COMMANDES : on ne bloque que sur un échec DÉFINITIF.
+    //    Tant que le client n'a pas saisi son PIN, l'opérateur renvoie un statut
+    //    intermédiaire (ACCEPTED/PENDING/PROCESSING/WAITING) → le ramassage est créé
+    //    en PENDING et confirmé ensuite (polling / rappel de statut), comme une commande.
+    const depositStatus = String(result?.status || result?.finalStatus?.data?.status || '').toUpperCase();
+    const failureReason = result?.failureReason || result?.finalStatus?.data?.failureReason;
+
+    if (depositStatus === 'COMPLETED') {
+      shipment.pickupPaymentStatus = ShipmentPickupPaymentStatus.PAID;
+      shipment.pickupPaidAt = new Date();
+    } else if (
+      depositStatus === 'ACCEPTED' ||
+      depositStatus === 'PENDING' ||
+      depositStatus === 'PROCESSING' ||
+      depositStatus === 'WAITING'
+    ) {
+      // En attente de la saisie du PIN par le client → ne bloque pas la création.
+      shipment.pickupPaymentStatus = ShipmentPickupPaymentStatus.PENDING;
+    } else {
+      // REJECTED / FAILED / CANCELED / EXPIRED / TIMEOUT / inconnu → paiement définitivement KO.
+      throw new BadRequestException(
+        failureReason?.failureMessage ||
+          result?.message ||
+          "Paiement Mobile Money du ramassage échoué : le colis n'a pas été créé.",
+      );
+    }
   }
 
   /**

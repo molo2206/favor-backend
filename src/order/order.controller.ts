@@ -304,6 +304,9 @@ export class OrderController {
     @Query('type') type?: string,
     @Query('page') page: number = 1,
     @Query('limit') limit: number = 10,
+    // ✅ Filtres de date (AAAA-MM-JJ) appliqués côté serveur sur createdAt (jour local UTC+1).
+    @Query('createdAtFrom') createdAtFrom?: string,
+    @Query('createdAtTo') createdAtTo?: string,
   ): Promise<{ message: string; data: PaginatedResponseDto<OrderEntity> }> {
     const lang = (user as any).preferredLanguage || this.extractLanguage(req);
 
@@ -325,7 +328,9 @@ export class OrderController {
       type,
       page,
       limit,
-      lang
+      lang,
+      createdAtFrom,
+      createdAtTo,
     );
   }
 
