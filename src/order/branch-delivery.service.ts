@@ -88,13 +88,13 @@ export class BranchDeliveryService {
     return env.length ? env : ['ORDERS_RESTAURANT', 'RESTAURANT.ORDER'];
   }
 
-  /** Ressources « ramassage de colis » (DELIVERY_PICKUP_RESOURCES=RAMASSAGE). Défaut : RAMASSAGE. */
+  /** Ressources « ramassage de colis » (DELIVERY_PICKUP_RESOURCES=PICKUP). Défaut : PICKUP. */
   private get pickupResources(): string[] {
     const env = String(process.env.DELIVERY_PICKUP_RESOURCES || '')
       .split(',')
       .map((r) => r.trim().toUpperCase())
       .filter(Boolean);
-    return env.length ? env : ['RAMASSAGE'];
+    return env.length ? env : ['PICKUP'];
   }
 
   /** Types de commande concernés (DELIVERY_BRANCH_ORDER_TYPES, défaut RESTAURANT seulement) */
@@ -133,7 +133,7 @@ export class BranchDeliveryService {
   async rights(filter: { userIds?: string[]; cityIds?: string[]; resources?: string[] }): Promise<DelivererBranchRight[]> {
     if (filter.cityIds && !filter.cityIds.length) return [];
     if (filter.userIds && !filter.userIds.length) return [];
-    // ✅ Ressources à vérifier (par r.name) : restaurant par défaut, ou RAMASSAGE pour les ramassages.
+    // ✅ Ressources à vérifier (par r.name) : restaurant par défaut, ou PICKUP pour les ramassages.
     const resourceNames = filter.resources?.length ? filter.resources : this.resources;
     const params: any[] = [UserRole.DELIVER, resourceNames];
     let where = '';
