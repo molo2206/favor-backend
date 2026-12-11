@@ -18,6 +18,7 @@ import { CompanyEntity } from 'src/company/entities/company.entity';
 import { CategoryEntity } from 'src/category/entities/category.entity';
 import { ImageProductEntity } from './entities/imageProduct.entity';
 import { ProductMediaType } from 'src/product-video/enum/product-video.enum';
+import { ProductDeletionHistoryEntity } from './entities/product-deletion-history.entity';
 import { UserEntity } from 'src/users/entities/user.entity';
 import { ProductStatus } from 'src/products/enum/product.status.enum';
 import { MeasureEntity } from 'src/measure/entities/measure.entity';
@@ -116,7 +117,12 @@ export class ProductService {
    *    - vidéos : supprimées de Cloudflare Stream (providerUid)
    *  Refuse la suppression si le produit figure dans des commandes (historique conservé).
    */
-  async remove(id: string, currentUser: UserEntity, lang: string) {
+  async remove(
+    id: string,
+    currentUser: UserEntity,
+    lang: string,
+    opts?: { asAdmin?: boolean },
+  ) {
     const product = await this.productRepo.findOne({
       where: { id },
       relations: ['images', 'company'],
@@ -127,12 +133,21 @@ export class ProductService {
       );
     }
 
-    // Droits : admin (gestion PRODUCTS) OU propriétaire (entreprise active du produit)
-    const hasManage = await this.permissionHelper.hasManageOnResource(
-      currentUser,
-      'PRODUCTS',
-    );
-    if (!hasManage) {
+    // Droits :
+    //  - Route admin (asAdmin=true) : CompanyPermissionsGuard a déjà validé → on saute le contrôle.
+    //  - Sinon : SUPER_ADMIN, ou « gérer » sur la ressource du TYPE du produit
+    //    (getResourceByCompanyType), sont traités comme admin ; à défaut, le produit
+    //    doit appartenir à l'entreprise active de l'utilisateur.
+    const isSuperAdmin = currentUser.role === UserRole.SUPER_ADMIN;
+    const canManageType = product.company?.typeCompany
+      ? await this.permissionHelper.hasProductManagePermissionForCompanyType(
+          currentUser,
+          product.company.typeCompany,
+        )
+      : false;
+    const treatedAsAdmin = !!opts?.asAdmin || isSuperAdmin || canManageType;
+
+    if (!treatedAsAdmin) {
       if (!currentUser.activeCompanyId) {
         throw new BadRequestException(
           await this.i18n.translate('no_active_company', lang),
@@ -158,11 +173,46 @@ export class ProductService {
     // On mémorise les médias AVANT la suppression en base.
     const mediaToDelete = [...(product.images ?? [])];
 
+    // 📝 Snapshot BRUT (lignes DB) pour une restauration fidèle (catégorie, marque,
+    //    champs JSON, métadonnées vidéo… tout est conservé tel quel).
+    const productTable = this.dataSource.getMetadata(Product).tableName;
+    const imageTable = this.dataSource.getMetadata(ImageProductEntity).tableName;
+    const rawProductRows = await this.dataSource.query(
+      `SELECT * FROM \`${productTable}\` WHERE id = ? LIMIT 1`,
+      [id],
+    );
+    const rawImageRows = await this.dataSource.query(
+      `SELECT * FROM \`${imageTable}\` WHERE productId = ?`,
+      [id],
+    );
+    const snapshot = JSON.stringify({
+      version: 2,
+      product: rawProductRows?.[0] ?? null,
+      images: rawImageRows ?? [],
+    });
+
+    const deletedByName =
+      (currentUser as any).fullName ||
+      (currentUser as any).name ||
+      currentUser.email ||
+      null;
+
     // 1) Suppression du produit et de ses dépendances dans une transaction.
     //    (Les entrées wishlist sont supprimées automatiquement : FK onDelete CASCADE.)
     //    Si une contrainte FK bloque (ex. réservation hôtel), la transaction échoue
     //    et AUCUN média n'est touché.
     await this.dataSource.transaction(async (manager) => {
+      // ✅ Historique AVANT suppression (survit à la suppression du produit)
+      await manager.insert(ProductDeletionHistoryEntity, {
+        productId: product.id,
+        companyId: product.company?.id ?? null,
+        productName: product.name ?? null,
+        deletedById: currentUser.id ?? null,
+        deletedByName,
+        deletedByRole: treatedAsAdmin ? 'admin' : 'owner',
+        snapshot,
+      });
+
       await manager.delete(ProductVariation, { product: { id } });
       await manager.delete(ProductAttribute, { product: { id } });
       await manager.delete(ProductSpecificationValue, { product: { id } });
@@ -190,6 +240,99 @@ export class ProductService {
 
     return {
       message: await this.i18n.translate('product_deleted', lang),
+    };
+  }
+
+  /** ✅ Liste paginée de l'historique des suppressions de produits. */
+  async getDeletionHistory(query: {
+    companyId?: string;
+    productId?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const repo = this.dataSource.getRepository(ProductDeletionHistoryEntity);
+    const where: any = {};
+    if (query.companyId) where.companyId = query.companyId;
+    if (query.productId) where.productId = query.productId;
+    const [data, total] = await repo.findAndCount({
+      where,
+      order: { createdAt: 'DESC' },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
+    return { data, total, page, limit };
+  }
+
+  /**
+   * ✅ Restaure un produit supprimé à partir de son entrée d'historique.
+   *    Recrée le produit (mêmes id et données) et ses lignes d'images/vidéos.
+   *    ⚠️ Les FICHIERS médias (serveur + Cloudflare) ont été supprimés à la suppression :
+   *    les URLs/UID sont restaurés mais pointeront vers des fichiers absents → à ré-uploader.
+   */
+  async restoreProduct(historyId: string, currentUser: UserEntity, lang: string) {
+    const histRepo = this.dataSource.getRepository(ProductDeletionHistoryEntity);
+    const entry = await histRepo.findOne({ where: { id: historyId } });
+    if (!entry) {
+      throw new NotFoundException(
+        await this.i18n.translate('deletion_history_not_found', lang),
+      );
+    }
+    if (entry.restoredAt) {
+      throw new BadRequestException(
+        await this.i18n.translate('product_already_restored', lang),
+      );
+    }
+
+    const parsed = entry.snapshot ? JSON.parse(entry.snapshot) : null;
+    const productRow = parsed?.product ?? null;
+    const imageRows: any[] = Array.isArray(parsed?.images) ? parsed.images : [];
+    if (!productRow || !productRow.id) {
+      throw new BadRequestException(
+        await this.i18n.translate('restore_snapshot_missing', lang),
+      );
+    }
+
+    // Déjà réexistant ?
+    const existing = await this.productRepo.findOne({
+      where: { id: productRow.id },
+    });
+    if (existing) {
+      throw new BadRequestException(
+        await this.i18n.translate('product_already_exists', lang),
+      );
+    }
+
+    const productTable = this.dataSource.getMetadata(Product).tableName;
+    const imageTable = this.dataSource.getMetadata(ImageProductEntity).tableName;
+
+    // Prépare une ligne pour INSERT ... SET ? (sérialise les colonnes JSON)
+    const prep = (r: any) => {
+      const o: any = { ...r };
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+          o[k] = JSON.stringify(v);
+        }
+      }
+      return o;
+    };
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.query(`INSERT INTO \`${productTable}\` SET ?`, [prep(productRow)]);
+      for (const img of imageRows) {
+        await manager.query(`INSERT INTO \`${imageTable}\` SET ?`, [prep(img)]);
+      }
+      await manager.update(ProductDeletionHistoryEntity, entry.id, {
+        restoredAt: new Date(),
+        restoredById: currentUser.id ?? null,
+      });
+    });
+
+    return {
+      message: await this.i18n.translate('product_restored', lang),
+      data: { id: productRow.id },
     };
   }
 
@@ -1375,10 +1518,17 @@ export class ProductService {
         await this.i18n.translate('product_not_found', lang),
       );
 
-    const hasManage = await this.permissionHelper.hasManageOnResource(
-      currentUser,
-      'PRODUCTS',
-    );
+    // ✅ Droits : SUPER_ADMIN ou « gérer » sur la ressource du TYPE du produit
+    //    (au lieu de 'PRODUCTS' en dur, qui ignorait aussi le super admin).
+    const isSuperAdmin = currentUser.role === UserRole.SUPER_ADMIN;
+    const hasManage =
+      isSuperAdmin ||
+      (product.company?.typeCompany
+        ? await this.permissionHelper.hasProductManagePermissionForCompanyType(
+            currentUser,
+            product.company.typeCompany,
+          )
+        : await this.permissionHelper.hasManageOnResource(currentUser, 'PRODUCTS'));
 
     if (!hasManage) {
       if (!currentUser.activeCompanyId) {

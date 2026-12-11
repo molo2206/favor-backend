@@ -62,5 +62,10 @@
   "update_product_forbidden": "You can only update products of your active company",
   "delete_product_forbidden": "You can only delete products of your active company.",
   "product_has_orders": "This product appears in existing orders and cannot be deleted (history kept). Set it as unavailable instead.",
+  "product_restored": "Product restored successfully. Note: media files had been deleted, please re-upload the images/videos.",
+  "product_already_restored": "This product has already been restored.",
+  "product_already_exists": "A product with this id already exists, cannot restore.",
+  "deletion_history_not_found": "Deletion history entry not found.",
+  "restore_snapshot_missing": "Cannot restore: the product snapshot is missing or invalid.",
   "variation_sku_exists": "The SKU \"{{sku}}\" already exists"
 }

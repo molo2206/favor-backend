@@ -62,5 +62,10 @@
   "update_product_forbidden": "Vous ne pouvez modifier que les produits de votre entreprise active",
   "delete_product_forbidden": "Vous ne pouvez supprimer que les produits de votre entreprise active.",
   "product_has_orders": "Ce produit figure dans des commandes existantes et ne peut pas être supprimé (historique conservé). Mettez-le plutôt en indisponible.",
+  "product_restored": "Produit restauré avec succès. Note : les fichiers médias avaient été supprimés, pensez à ré-uploader les images/vidéos.",
+  "product_already_restored": "Ce produit a déjà été restauré.",
+  "product_already_exists": "Un produit avec cet identifiant existe déjà, restauration impossible.",
+  "deletion_history_not_found": "Entrée d'historique de suppression introuvable.",
+  "restore_snapshot_missing": "Impossible de restaurer : le snapshot du produit est manquant ou invalide.",
   "variation_sku_exists": "Le SKU « {{sku}} » existe déjà"
 }

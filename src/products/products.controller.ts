@@ -352,7 +352,8 @@ export class ProductController {
     @CurrentUser() user: UserEntity,
   ) {
     const lang = this.extractLanguage(req);
-    return this.productService.remove(id, user, lang);
+    // Droits déjà validés par CompanyPermissionsGuard → le service saute le contrôle propriétaire.
+    return this.productService.remove(id, user, lang, { asAdmin: true });
   }
 
   // ✅ Suppression PROPRIÉTAIRE (produit de son entreprise active) — mêmes nettoyages médias
@@ -366,6 +367,38 @@ export class ProductController {
   ) {
     const lang = this.extractLanguage(req);
     return this.productService.remove(id, user, lang);
+  }
+
+  // ✅ Restaurer un produit supprimé depuis son entrée d'historique (admin : PRODUCTS.canCreate)
+  @Post('restore/:historyId')
+  @UseGuards(AuthentificationGuard, CompanyPermissionsGuard)
+  @Permissions({ resource: 'PRODUCTS', action: 'canCreate' })
+  @AuditAction(ActionType.CREATE, 'products')
+  async restoreProduct(
+    @Req() req: Request,
+    @Param('historyId') historyId: string,
+    @CurrentUser() user: UserEntity,
+  ) {
+    const lang = this.extractLanguage(req);
+    return this.productService.restoreProduct(historyId, user, lang);
+  }
+
+  // ✅ Historique des suppressions (admin : permission PRODUCTS.canRead)
+  @Get('deletion-history')
+  @UseGuards(AuthentificationGuard, CompanyPermissionsGuard)
+  @Permissions({ resource: 'PRODUCTS', action: 'canRead' })
+  async getDeletionHistory(
+    @Query('companyId') companyId: string,
+    @Query('productId') productId: string,
+    @Query('page') page: string,
+    @Query('limit') limit: string,
+  ) {
+    return this.productService.getDeletionHistory({
+      companyId,
+      productId,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
   }
 
   @Patch(':id/status')
