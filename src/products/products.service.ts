@@ -307,12 +307,25 @@ export class ProductService {
     const productTable = this.dataSource.getMetadata(Product).tableName;
     const imageTable = this.dataSource.getMetadata(ImageProductEntity).tableName;
 
-    // Sérialise les colonnes JSON (objets/tableaux) ; laisse Date/null tels quels.
+    // Normalise une valeur pour l'INSERT :
+    //  - Date / chaîne ISO (…T…Z) → format MySQL « YYYY-MM-DD HH:MM:SS »
+    //  - objet/tableau (colonnes JSON) → chaîne JSON
+    const toMysqlDateTime = (d: Date): string => {
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+    };
+    const isoDateTime =
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/;
     const prep = (r: any) => {
       const o: any = { ...r };
       for (const k of Object.keys(o)) {
         const v = o[k];
-        if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+        if (v === null || v === undefined) continue;
+        if (v instanceof Date) {
+          o[k] = toMysqlDateTime(v);
+        } else if (typeof v === 'string' && isoDateTime.test(v)) {
+          o[k] = toMysqlDateTime(new Date(v));
+        } else if (typeof v === 'object') {
           o[k] = JSON.stringify(v);
         }
       }
