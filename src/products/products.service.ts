@@ -307,7 +307,7 @@ export class ProductService {
     const productTable = this.dataSource.getMetadata(Product).tableName;
     const imageTable = this.dataSource.getMetadata(ImageProductEntity).tableName;
 
-    // Prépare une ligne pour INSERT ... SET ? (sérialise les colonnes JSON)
+    // Sérialise les colonnes JSON (objets/tableaux) ; laisse Date/null tels quels.
     const prep = (r: any) => {
       const o: any = { ...r };
       for (const k of Object.keys(o)) {
@@ -319,10 +319,24 @@ export class ProductService {
       return o;
     };
 
+    // INSERT explicite (colonnes + placeholders) : fiable, contrairement à "SET ?".
+    const insertRow = async (manager: any, table: string, row: any) => {
+      const prepped = prep(row);
+      const cols = Object.keys(prepped);
+      if (!cols.length) return;
+      const colList = cols.map((c) => `\`${c}\``).join(', ');
+      const placeholders = cols.map(() => '?').join(', ');
+      const values = cols.map((c) => prepped[c]);
+      await manager.query(
+        `INSERT INTO \`${table}\` (${colList}) VALUES (${placeholders})`,
+        values,
+      );
+    };
+
     await this.dataSource.transaction(async (manager) => {
-      await manager.query(`INSERT INTO \`${productTable}\` SET ?`, [prep(productRow)]);
+      await insertRow(manager, productTable, productRow);
       for (const img of imageRows) {
-        await manager.query(`INSERT INTO \`${imageTable}\` SET ?`, [prep(img)]);
+        await insertRow(manager, imageTable, img);
       }
       await manager.update(ProductDeletionHistoryEntity, entry.id, {
         restoredAt: new Date(),
