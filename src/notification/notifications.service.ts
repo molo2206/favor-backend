@@ -173,23 +173,16 @@ export class NotificationsService {
       const u = Array.isArray(rows) ? rows[0] : null;
       if (!u || Number(u.whatsappEnabled) === 0 || !u.phone) return;
 
-      // Config du template (nom Meta, nb de paramètres, actif ?).
-      const cfg = this.whatsappTemplates.getConfig(eventKey);
-      if (!cfg || !cfg.enabled) return;
-
-      // Paramètres — convention : {{1}} = titre, {{2}} = message (1 seul param → le message).
-      //   WhatsApp interdit retours à la ligne / 4 espaces dans un paramètre → on aplatit.
+      // ✅ Envoi via le template GÉNÉRIQUE `notif` ({{1}} = contenu déjà traduit).
+      //    Les templates PAR ÉVÉNEMENT ont un texte figé (« Votre colis {{1}} vers {{2}}… »)
+      //    qui ne colle pas au contenu généré par l'app → messages mélangés. On envoie
+      //    donc le contenu de la notification tel quel dans le template générique.
+      //    (eventKey ci-dessus sert juste de filtre : seuls ces types partent en WhatsApp.)
       const clean = (s: string) => String(s ?? '').replace(/\s+/g, ' ').trim();
-      const t = clean(title);
-      const m = clean(message);
-      const count = Math.max(0, Number(cfg.paramsCount) || 0);
+      const body = clean(message) || clean(title);
+      if (!body) return;
 
-      const ordered = [t, m];
-      const params: string[] = [];
-      for (let i = 0; i < count; i++) params.push(ordered[i] ?? '');
-      if (count === 1) params[0] = m || t; // 1 param → le message complet
-
-      this.whatsappTemplates.safeSendEvent(eventKey, u.phone, params);
+      await this.whatsapp.safeSendNotification(u.phone, body);
     } catch {
       /* best effort : n'interrompt jamais l'envoi de la notification */
     }
@@ -573,9 +566,13 @@ export class NotificationsService {
       type: 'SHIPMENT_CREATED',
     };
 
+    // ✅ Dédoublonnage : un même utilisateur peut avoir PLUSIEURS lignes user_has_company
+    //    pour la même entreprise (rôles/branches) → on ne le notifie qu'UNE seule fois.
+    const notifiedUserIds = new Set<string>();
+
     for (const userCompany of userCompanies) {
       const user = userCompany.user;
-      if (!user) continue;
+      if (!user || notifiedUserIds.has(user.id)) continue;
 
       const hasPermission = await this.hasUserPermissionForCompany(
         user.id,
@@ -585,6 +582,8 @@ export class NotificationsService {
       );
 
       if (hasPermission) {
+        notifiedUserIds.add(user.id);
+
         this.gateway.sendShipmentCreatedEvent(user.id, {
           shipmentId,
           trackingNumber,
@@ -763,9 +762,12 @@ export class NotificationsService {
       type: 'RESERVATION_CREATED_FOR_COMPANY',
     };
 
+    // ✅ Dédoublonnage par utilisateur (plusieurs lignes user_has_company possibles).
+    const notifiedUserIds = new Set<string>();
+
     for (const userCompany of userCompanies) {
       const user = userCompany.user;
-      if (!user) continue;
+      if (!user || notifiedUserIds.has(user.id)) continue;
 
       const hasPermission = await this.hasUserPermissionForCompany(
         user.id,
@@ -775,6 +777,8 @@ export class NotificationsService {
       );
 
       if (hasPermission) {
+        notifiedUserIds.add(user.id);
+
         await this.sendAndSaveNotification(
           user.id,
           title,
