@@ -1,0 +1,26 @@
+-- 📜 Registre unifié des messages sortants (SMS / WhatsApp / e-mail)
+CREATE TABLE IF NOT EXISTS `system_message_log` (
+  `id`                CHAR(36)     NOT NULL,
+  `channel`           ENUM('EMAIL','SMS','WHATSAPP') NOT NULL,
+  `recipient`         VARCHAR(255) NULL,
+  `subject`           VARCHAR(255) NULL,
+  `content`           TEXT         NULL,
+  `status`            ENUM('SENT','FAILED') NOT NULL DEFAULT 'SENT',
+  `error`             TEXT         NULL,
+  `provider`          VARCHAR(255) NULL,
+  `providerMessageId` VARCHAR(255) NULL,
+  `relatedType`       VARCHAR(255) NULL,
+  `relatedId`         VARCHAR(255) NULL,
+  `companyId`         VARCHAR(255) NULL,
+  `branchId`          VARCHAR(255) NULL,
+  `createdById`       VARCHAR(255) NULL,
+  `createdAt`         DATETIME(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`id`),
+  KEY `idx_sml_channel`   (`channel`),
+  KEY `idx_sml_status`    (`status`),
+  KEY `idx_sml_recipient` (`recipient`),
+  KEY `idx_sml_related`   (`relatedType`, `relatedId`),
+  KEY `idx_sml_company`   (`companyId`),
+  KEY `idx_sml_branch`    (`branchId`),
+  KEY `idx_sml_createdAt` (`createdAt`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
