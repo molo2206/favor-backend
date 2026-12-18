@@ -116,6 +116,7 @@ import { BranchStockModule } from './branch-stock/branch-stock.module';
 import { LogisticsModule } from './backOffice/logistics/logistics.module';
 import { ProductVideoModule } from './product-video/product-video.module';
 import { CompanyFollowModule } from './company-follow/company-follow.module';
+import { ReviewsModule } from './reviews/reviews.module';
 import { MediaModule } from './backOffice/media/media.module';
 import { FinanceModule } from './backOffice/finance/finance.module';
 import { NeedsModule } from './backOffice/needs/needs.module';
@@ -290,6 +291,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     LogisticsModule,
     ProductVideoModule, // ✅ Vidéos produit (type TikTok) : upload Cloudflare, feed, likes, commentaires
     CompanyFollowModule, // ✅ Suivi d'entreprises (façon TikTok) + préférences de notifications
+    ReviewsModule, // ⭐ Avis & notes produits (achat vérifié, photos, réponse vendeur, modération)
     // BackOffice — Média (filmage, photographie, services digitaux)
     MediaModule,
     FinanceModule, // ✅ BackOffice — Trésorerie (cash flow)

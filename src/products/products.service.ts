@@ -1943,6 +1943,27 @@ export class ProductService {
     };
   }
 
+  /**
+   * 🏢 Ville de la branche active de l'utilisateur (pour filtrer les listes back-office).
+   *   - Pas de branche active → null : l'utilisateur voit tout (comportement d'origine,
+   *     comme le SUPER_ADMIN ou un responsable global sans branche).
+   *   - En cas de souci (colonne absente…), on ne bloque pas : retourne null (voit tout).
+   */
+  private async resolveBranchCityId(user: UserEntity): Promise<string | null> {
+    const branchId = (user as any)?.activeBranchId ?? null;
+    if (!branchId) return null;
+    try {
+      const rows = await this.dataSource.query(
+        'SELECT cityId FROM branches WHERE id = ? LIMIT 1',
+        [branchId],
+      );
+      const cityId = Array.isArray(rows) && rows[0] ? rows[0].cityId : null;
+      return cityId || null;
+    } catch {
+      return null;
+    }
+  }
+
   async findByType(
     currentUser: UserEntity,
     type?: string,
@@ -2004,6 +2025,40 @@ export class ProductService {
       queryBuilder.andWhere('product.name LIKE :search', {
         search: `%${search}%`,
       });
+    }
+
+    // ============================================================
+    // 🏢 FILTRE PAR BRANCHE — MÊME LOGIQUE QUE LES COMMANDES :
+    //    1) SUPER_ADMIN            → voit TOUT (aucun filtre)
+    //    2) permission « gérer »   → voit TOUT (aucun filtre)
+    //    3) pas de branche active  → erreur (bloqué), comme pour les commandes
+    //    4) sinon                  → uniquement les produits des entreprises
+    //                                de LA VILLE de sa branche active
+    // ============================================================
+    const isSuperAdmin = currentUser.role === UserRole.SUPER_ADMIN;
+    const requiredResource = this.permissionHelper.getResourceByCompanyType(
+      activeCompany.typeCompany,
+    );
+    const hasManagePermission = await this.permissionHelper.hasManageOnResource(
+      currentUser,
+      requiredResource,
+    );
+
+    if (isSuperAdmin) {
+      // ✅ SUPER_ADMIN : pas de filtre
+    } else if (hasManagePermission) {
+      // ✅ Permission « gérer » : pas de filtre (responsable global)
+    } else if (!currentUser.activeBranchId) {
+      // ⛔ Aucun contexte de branche : on bloque, comme pour les commandes
+      throw new BadRequestException(
+        await this.i18n.translate('order.no_active_branch', lang),
+      );
+    } else {
+      // 🏙️ Produits des entreprises de la ville de la branche active
+      const branchCityId = await this.resolveBranchCityId(currentUser);
+      if (branchCityId) {
+        queryBuilder.andWhere('company.cityId = :branchCityId', { branchCityId });
+      }
     }
 
     const skip = (page - 1) * limit;
