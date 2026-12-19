@@ -809,9 +809,16 @@ export class ProductController {
     @Query('countryId') countryId?: string,  // Ajout
     @Query('cityId') cityId?: string,        // Ajout
     @Query('openNow') openNow?: string,      // ✅ « Ouvert maintenant » (comme Google)
+    @Query('page') page?: string,            // ✅ optionnel : page (1 par défaut)
+    @Query('limit') limit?: string,          // ✅ optionnel : produits par page (60 par défaut, 100 max)
   ) {
     const lang = this.extractLanguage(req);
-    return this.productService.search(keyword, type, lang, countryId, cityId, ['true', '1', 'yes'].includes(String(openNow || '').toLowerCase()));
+    return this.productService.search(
+      keyword, type, lang, countryId, cityId,
+      ['true', '1', 'yes'].includes(String(openNow || '').toLowerCase()),
+      page ? Number(page) : undefined,
+      limit ? Number(limit) : undefined,
+    );
   }
 
   @Post('brand')
@@ -945,4 +952,4 @@ export class ProductController {
       lang,
     );
   }
-}
+}

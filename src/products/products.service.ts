@@ -68,6 +68,15 @@ import { promises as fs } from 'fs';
 import { join } from 'path';
 import { ConfigService } from '@nestjs/config';
 
+// ✅ Recherche globale (products/search/all) : limites par page
+const SEARCH_PRODUCT_LIMIT = 60;        // produits par page (modifiable avec ?limit=, 100 max)
+const SEARCH_COMPANY_LIMIT = 30;        // entreprises par page
+const SEARCH_SERVICE_LIMIT = 30;        // services par page
+const SEARCH_PRODUCTS_PER_COMPANY = 10; // produits récents affichés sous chaque entreprise
+const SEARCH_CANDIDATES = 500;          // résultats examinés au maximum pour le classement
+const SEARCH_CACHE_TTL_MS = 60_000;     // une même recherche est gardée 60 s
+const SEARCH_CACHE_MAX = 200;           // recherches gardées en mémoire au maximum
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -3964,6 +3973,150 @@ export class ProductService {
     };
   }
 
+  // ============================================================
+  // ✅ RECHERCHE GLOBALE — chargement du détail par petites requêtes séparées
+  //    (joindre toutes les listes d'un coup multipliait les lignes : 65 s et 330 Mo pour « chemise »)
+  // ============================================================
+  private readonly searchCache = new Map<string, { at: number; value: any }>();
+
+  private searchCacheGet(key: string): any | null {
+    const hit = this.searchCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > SEARCH_CACHE_TTL_MS) {
+      this.searchCache.delete(key);
+      return null;
+    }
+    return hit.value;
+  }
+
+  private searchCachePut(key: string, value: any) {
+    if (this.searchCache.size >= SEARCH_CACHE_MAX) {
+      const oldest = this.searchCache.keys().next().value;
+      if (oldest !== undefined) this.searchCache.delete(oldest);
+    }
+    this.searchCache.set(key, { at: Date.now(), value });
+  }
+
+  /** Taux ACTIF de chaque entreprise (au lieu de tout l'historique) : companyId → [taux] */
+  private async loadActiveTaux(companyIds: string[]): Promise<Map<string, any[]>> {
+    const map = new Map<string, any[]>();
+    const ids = Array.from(new Set(companyIds.filter(Boolean)));
+    if (!ids.length) return map;
+    const rows = await this.companyRepo
+      .createQueryBuilder('company')
+      .select(['company.id'])
+      .leftJoinAndSelect('company.tauxCompanies', 'tauxCompanies', 'tauxCompanies.isActive = 1')
+      .where('company.id IN (:...ids)', { ids })
+      .getMany();
+    for (const c of rows) map.set(c.id, (c as any).tauxCompanies ?? []);
+    return map;
+  }
+
+  /** Charge une liste liée (images, attributs…) pour des produits, en une requête, et la recopie sur chaque produit */
+  private async attachProductList(products: Product[], ids: string[], prop: string, joins: [string, string][]) {
+    const qb = this.productRepo.createQueryBuilder('p').select(['p.id']);
+    for (const [path, alias] of joins) qb.leftJoinAndSelect(path, alias);
+    const rows = await qb.where('p.id IN (:...ids)', { ids }).getMany();
+    const byId = new Map<string, any>(rows.map((r) => [r.id, r] as [string, any]));
+    for (const p of products) (p as any)[prop] = byId.get(p.id)?.[prop] ?? [];
+  }
+
+  private async loadSearchProductDetails(products: Product[]): Promise<void> {
+    if (!products.length) return;
+    const ids = products.map((p) => p.id);
+    await Promise.all([
+      this.attachProductList(products, ids, 'images', [['p.images', 'images']]),
+      this.attachProductList(products, ids, 'specificationValues', [
+        ['p.specificationValues', 'specificationValues'],
+        ['specificationValues.specification', 'specification'],
+      ]),
+      this.attachProductList(products, ids, 'attributes', [
+        ['p.attributes', 'attributes'],
+        ['attributes.attribute', 'attribute'],
+        ['attributes.values', 'attributeAllowedValues'],
+        ['attributeAllowedValues.attributeValue', 'attributeAllowedValue'],
+      ]),
+      this.attachVariations(products),
+    ]);
+    const taux = await this.loadActiveTaux(products.map((p) => (p as any).company?.id));
+    for (const p of products) {
+      const c = (p as any).company;
+      if (c) c.tauxCompanies = taux.get(c.id) ?? [];
+    }
+  }
+
+  /** Charge une liste liée pour des entreprises, en une requête par liste */
+  private async attachCompanyList(companies: CompanyEntity[], ids: string[], prop: string, joins: [string, string][]) {
+    const qb = this.companyRepo.createQueryBuilder('c').select(['c.id']);
+    for (const [path, alias] of joins) qb.leftJoinAndSelect(path, alias);
+    const rows = await qb.where('c.id IN (:...ids)', { ids }).getMany();
+    const byId = new Map<string, any>(rows.map((r) => [r.id, r] as [string, any]));
+    for (const c of companies) (c as any)[prop] = byId.get(c.id)?.[prop] ?? [];
+  }
+
+  private async loadSearchCompanyDetails(companies: CompanyEntity[]): Promise<void> {
+    if (!companies.length) return;
+    const ids = Array.from(new Set(companies.map((c) => c.id)));
+
+    // Produits : les plus récents seulement (au lieu de TOUS les produits de chaque boutique)
+    const recent: { id: string }[] = await this.productRepo.query(
+      'SELECT t.id FROM (SELECT p.id, ROW_NUMBER() OVER (PARTITION BY p.companyId ORDER BY p.createdAt DESC) AS rn ' +
+        'FROM products p WHERE p.companyId IN (?)) t WHERE t.rn <= ?',
+      [ids, SEARCH_PRODUCTS_PER_COMPANY],
+    );
+    const productIds = recent.map((r) => r.id);
+    const productsByCompany = new Map<string, Product[]>();
+    if (productIds.length) {
+      const prods = await this.productRepo
+        .createQueryBuilder('product')
+        .leftJoinAndSelect('product.brand', 'brand')
+        .leftJoin('product.company', 'pc')
+        .addSelect(['pc.id'])
+        .where('product.id IN (:...productIds)', { productIds })
+        .orderBy('product.createdAt', 'DESC')
+        .getMany();
+      for (const pr of prods) {
+        const cid = (pr as any).company?.id;
+        if (!cid) continue;
+        delete (pr as any).company;
+        const arr = productsByCompany.get(cid);
+        if (arr) arr.push(pr);
+        else productsByCompany.set(cid, [pr]);
+      }
+    }
+
+    await Promise.all([
+      this.attachCompanyList(companies, ids, 'userHasCompany', [['c.userHasCompany', 'userHasCompany']]),
+      this.attachCompanyList(companies, ids, 'measures', [['c.measures', 'measures']]),
+      this.attachCompanyList(companies, ids, 'services', [['c.services', 'services']]),
+      this.attachCompanyList(companies, ids, 'rooms', [['c.rooms', 'rooms']]),
+    ]);
+    const taux = await this.loadActiveTaux(ids);
+    for (const c of companies) {
+      (c as any).products = productsByCompany.get(c.id) ?? [];
+      (c as any).tauxCompanies = taux.get(c.id) ?? [];
+    }
+  }
+
+  private async loadSearchServiceDetails(services: Service[]): Promise<void> {
+    if (!services.length) return;
+    const ids = services.map((s) => s.id);
+    const rows = await this.serviceRepo
+      .createQueryBuilder('s')
+      .select(['s.id'])
+      .leftJoinAndSelect('s.prestataires', 'prestataires')
+      .leftJoinAndSelect('prestataires.prestataire', 'prestataire')
+      .where('s.id IN (:...ids)', { ids })
+      .getMany();
+    const byId = new Map<string, any>(rows.map((r) => [r.id, r] as [string, any]));
+    for (const sv of services) (sv as any).prestataires = byId.get(sv.id)?.prestataires ?? [];
+    const taux = await this.loadActiveTaux(services.map((sv) => (sv as any).company?.id));
+    for (const sv of services) {
+      const c = (sv as any).company;
+      if (c) c.tauxCompanies = taux.get(c.id) ?? [];
+    }
+  }
+
   async search(
     keyword?: string,
     type?: CompanyType,
@@ -3971,6 +4124,8 @@ export class ProductService {
     countryId?: string,
     cityId?: string,
     openNow = false, // ✅ seulement les entreprises ouvertes maintenant (annonces sans entreprise : gardées)
+    page?: number,   // ✅ optionnel : page de résultats (1 par défaut)
+    limit?: number,  // ✅ optionnel : nombre de produits par page (60 par défaut, 100 max)
   ) {
     if (!keyword || keyword.trim() === '') {
       return {
@@ -4008,53 +4163,50 @@ export class ProductService {
       };
     }
 
-    this.logger.log(`🔍 Recherche: "${cleanKeyword}" - ${words.length} mot(s)`);
+    // ✅ Pagination (optionnelle) et cache court : une même recherche répétée répond tout de suite
+    const pageNum = Math.max(1, Math.floor(Number(page) || 1));
+    const productLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || SEARCH_PRODUCT_LIMIT)));
+    const cacheKey = JSON.stringify([cleanKeyword, type || '', countryId || '', cityId || '', openNow, pageNum, productLimit, lang]);
+    const cached = this.searchCacheGet(cacheKey);
+    if (cached) return cached;
+
+    this.logger.log(`🔍 Recherche: "${cleanKeyword}" - ${words.length} mot(s) - page ${pageNum}`);
 
     // ============================================================
     // ✅ RECHERCHE DES ENTREPRISES
+    //    1) candidats : entreprise + pays + ville seulement (aucune liste jointe → requête légère)
+    //    2) détail (produits récents, services, chambres...) chargé seulement pour la page renvoyée
     // ============================================================
-
     const companyQuery = this.companyRepo
       .createQueryBuilder('company')
-      .leftJoinAndSelect('company.userHasCompany', 'userHasCompany')
-      .leftJoinAndSelect('company.products', 'products')
-      .leftJoinAndSelect('products.brand', 'brand')
-      .leftJoinAndSelect('company.measures', 'measures')
-      .leftJoinAndSelect('company.services', 'services')
-      .leftJoinAndSelect('company.rooms', 'rooms')
-      .leftJoinAndSelect('company.tauxCompanies', 'tauxCompanies')
       .leftJoinAndSelect('company.country', 'country')
       .leftJoinAndSelect('company.city', 'city')
-      .where('company.status = :validatedStatus', {
-        validatedStatus: CompanyStatus.VALIDATED,
-      });
-
-
-    if (countryId) {
-      companyQuery.andWhere('country.id = :countryId', { countryId });
-    }
-    if (cityId) {
-      companyQuery.andWhere('city.id = :cityId', { cityId });
-    }
-    if (type) {
-      companyQuery.andWhere('company.typeCompany = :type', { type });
-    }
+      .where('company.status = :validatedStatus', { validatedStatus: CompanyStatus.VALIDATED });
+    if (countryId) companyQuery.andWhere('country.id = :countryId', { countryId });
+    if (cityId) companyQuery.andWhere('city.id = :cityId', { cityId });
+    if (type) companyQuery.andWhere('company.typeCompany = :type', { type });
 
     const companyCols = ['company.companyName', 'company.address', 'company.companyAddress', 'country.name', 'city.name'];
-    const { items: foundCompanies } = await smartFind(companyQuery.distinct(true), companyCols, keyword);
-    const companies = rankBySearch(
+    const { items: foundCompanies } = await smartFind(
+      companyQuery.orderBy('company.createdAt', 'DESC').limit(SEARCH_CANDIDATES),
+      companyCols,
+      keyword,
+    );
+    const rankedCompanies = rankBySearch(
       openNow ? foundCompanies.filter((c) => c.isOpenNow === true) : foundCompanies,
       words,
       (c) => c.companyName,
       (c) => [c.city?.name, c.country?.name],
     );
+    const companyCandidates = rankedCompanies.length;
+    const companies = rankedCompanies.slice((pageNum - 1) * SEARCH_COMPANY_LIMIT, pageNum * SEARCH_COMPANY_LIMIT);
 
     // ============================================================
     // ✅ RECHERCHE DES PRODUITS
-    //    ✅ AJOUT : les annonces (listingType = CLASSIFIED, sans entreprise) sont incluses
-    //    dans les mêmes résultats « PRODUCT » — company = null, ville = adCity
+    //    ✅ les annonces (listingType = CLASSIFIED, sans entreprise) sont incluses — company = null, ville = adCity
+    //    1) candidats : produit + relations « une seule valeur » (entreprise, catégorie, marque, ville...)
+    //    2) images, caractéristiques, attributs, variations : chargés à part pour la page seulement
     // ============================================================
-
     const productQuery = this.productRepo
       .createQueryBuilder('product')
       .leftJoinAndSelect('product.company', 'company') // ✅ LEFT : une annonce n'a pas d'entreprise
@@ -4062,24 +4214,13 @@ export class ProductService {
       .addSelect(['adCity.id', 'adCity.name', 'adCity.countryId'])
       .leftJoin('product.owner', 'owner') // ✅ auteur de l'annonce
       .addSelect(['owner.id', 'owner.fullName', 'owner.image'])
-      .leftJoinAndSelect('company.tauxCompanies', 'tauxCompanies')
       .leftJoinAndSelect('company.country', 'country')
       .leftJoinAndSelect('company.city', 'city')
       .leftJoinAndSelect('product.category', 'category') // ✅ LEFT : un produit sans catégorie n'est plus exclu
       .leftJoinAndSelect('category.parent', 'parentCategory')
       .leftJoinAndSelect('product.brand', 'brand')
       .leftJoinAndSelect('product.measure', 'measure')
-      .leftJoinAndSelect('product.images', 'images')
-      .leftJoinAndSelect('product.specificationValues', 'specificationValues')
-      .leftJoinAndSelect('specificationValues.specification', 'specification')
-      .leftJoinAndSelect('product.attributes', 'attributes')
-      .leftJoinAndSelect('attributes.attribute', 'attribute')
-      .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
-      .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
-      .where('product.status = :productStatus', {
-        productStatus: ProductStatus.PUBLISHED,
-      })
+      .where('product.status = :productStatus', { productStatus: ProductStatus.PUBLISHED })
       // ✅ produit d'une entreprise validée OU annonce en ligne (non expirée)
       .andWhere(
         `(
@@ -4100,7 +4241,6 @@ export class ProductService {
         },
       );
 
-
     // ✅ pays / ville : ceux de l'entreprise, ou ceux de l'annonce
     if (countryId) {
       productQuery.andWhere('(country.id = :countryId OR adCity.countryId = :countryId)', { countryId });
@@ -4108,7 +4248,6 @@ export class ProductService {
     if (cityId) {
       productQuery.andWhere('(city.id = :cityId OR product.adCityId = :cityId)', { cityId });
     }
-    // ✅ CORRECTION : rechercher dans le type fourni OU recherche générale SHOP + CAR
     if (type) {
       // ✅ un produit sans type prend le type de son entreprise
       productQuery.andWhere(
@@ -4116,9 +4255,7 @@ export class ProductService {
         { type },
       );
     } else {
-      // ✅ un produit SHOP / CAR / RESTAURANT dont le champ type est vide n'est plus exclu
-      // ✅ CORRECTION : les produits (plats) des RESTAURANTS font partie de la recherche générale
-      // ✅ AJOUT : les annonces de tout type (SHOP, CAR, SERVICE…) font partie de la recherche générale
+      // ✅ recherche générale : SHOP / CAR / RESTAURANT (type vide = type de l'entreprise) + toutes les annonces
       productQuery.andWhere(
         `(product.type IN (:...productTypes) OR ((product.type IS NULL OR product.type = '') AND company.typeCompany IN (:...productTypes)) OR product.listingType = :classifiedListing)`,
         { productTypes: [CompanyType.SHOP, CompanyType.CAR, CompanyType.RESTAURANT], classifiedListing: ListingType.CLASSIFIED },
@@ -4139,21 +4276,22 @@ export class ProductService {
       'adCity.name',
     ];
     const { items: foundProducts } = await smartFind(
-      productQuery.distinct(true).orderBy('product.createdAt', 'DESC'),
+      productQuery.orderBy('product.createdAt', 'DESC').limit(SEARCH_CANDIDATES),
       productCols,
       keyword,
     );
-    await this.attachVariations(foundProducts);
-    const products = rankBySearch(
+    const rankedProducts = rankBySearch(
       openNow ? foundProducts.filter((p) => !p.company || (p.company as any).isOpenNow === true) : foundProducts,
       words,
       (p) => p.name,
       (p) => [p.model, (p as any).brand?.name, (p as any).category?.name, (p as any).company?.companyName],
     );
+    const productCandidates = rankedProducts.length;
+    const products = rankedProducts.slice((pageNum - 1) * productLimit, pageNum * productLimit);
+    await this.loadSearchProductDetails(products);
 
     // ============================================================
-    // ✅ CORRECTION : un RESTAURANT apparaît aussi quand un de ses PLATS correspond à la recherche
-    //    (avant : seulement si le nom / l'adresse du restaurant correspondait)
+    // ✅ Un RESTAURANT apparaît aussi quand un de ses PLATS correspond à la recherche
     // ============================================================
     if (!type || type === CompanyType.RESTAURANT) {
       const known = new Set(companies.map((c) => c.id));
@@ -4164,17 +4302,10 @@ export class ProductService {
             .filter((c: any) => c?.id && c.typeCompany === CompanyType.RESTAURANT && !known.has(c.id))
             .map((c: any) => c.id as string),
         ),
-      ];
+      ].slice(0, SEARCH_COMPANY_LIMIT);
       if (restaurantIds.length) {
         const extraRestaurants = await this.companyRepo
           .createQueryBuilder('company')
-          .leftJoinAndSelect('company.userHasCompany', 'userHasCompany')
-          .leftJoinAndSelect('company.products', 'products')
-          .leftJoinAndSelect('products.brand', 'brand')
-          .leftJoinAndSelect('company.measures', 'measures')
-          .leftJoinAndSelect('company.services', 'services')
-          .leftJoinAndSelect('company.rooms', 'rooms')
-          .leftJoinAndSelect('company.tauxCompanies', 'tauxCompanies')
           .leftJoinAndSelect('company.country', 'country')
           .leftJoinAndSelect('company.city', 'city')
           .where('company.id IN (:...restaurantIds)', { restaurantIds })
@@ -4188,44 +4319,39 @@ export class ProductService {
         }
       }
     }
+    await this.loadSearchCompanyDetails(companies);
 
     // ============================================================
     // ✅ RECHERCHE DES SERVICES
     // ============================================================
-
     const serviceQuery = this.serviceRepo
       .createQueryBuilder('service')
       .innerJoinAndSelect('service.company', 'company')
-      .leftJoinAndSelect('company.tauxCompanies', 'tauxCompanies')
       .leftJoinAndSelect('company.country', 'country')
       .leftJoinAndSelect('company.city', 'city')
       .innerJoinAndSelect('service.category', 'category')
       .leftJoinAndSelect('category.parent', 'parentCategory')
       .leftJoinAndSelect('service.measure', 'measure')
-      .leftJoinAndSelect('service.prestataires', 'prestataires')
-      .leftJoinAndSelect('prestataires.prestataire', 'prestataire')
-      .where('company.status = :companyStatus', {
-        companyStatus: CompanyStatus.VALIDATED,
-      });
-
-
-    if (countryId) {
-      serviceQuery.andWhere('country.id = :countryId', { countryId });
-    }
-    if (cityId) {
-      serviceQuery.andWhere('city.id = :cityId', { cityId });
-    }
-    if (type) {
-      serviceQuery.andWhere('company.typeCompany = :type', { type });
-    }
+      .where('company.status = :companyStatus', { companyStatus: CompanyStatus.VALIDATED });
+    if (countryId) serviceQuery.andWhere('country.id = :countryId', { countryId });
+    if (cityId) serviceQuery.andWhere('city.id = :cityId', { cityId });
+    if (type) serviceQuery.andWhere('company.typeCompany = :type', { type });
 
     const serviceCols = ['service.name', 'service.description', 'category.name', 'parentCategory.name', 'company.companyName', 'country.name', 'city.name'];
     const { items: foundServices } = await smartFind(
-      serviceQuery.distinct(true).orderBy('service.createdAt', 'DESC'),
+      serviceQuery.orderBy('service.createdAt', 'DESC').limit(SEARCH_CANDIDATES),
       serviceCols,
       keyword,
     );
-    const services = rankBySearch(openNow ? foundServices.filter((sv) => (sv as any).company?.isOpenNow === true) : foundServices, words, (sv) => sv.name, (sv) => [(sv as any).category?.name, (sv as any).company?.companyName]);
+    const rankedServices = rankBySearch(
+      openNow ? foundServices.filter((sv) => (sv as any).company?.isOpenNow === true) : foundServices,
+      words,
+      (sv) => sv.name,
+      (sv) => [(sv as any).category?.name, (sv as any).company?.companyName],
+    );
+    const serviceCandidates = rankedServices.length;
+    const services = rankedServices.slice((pageNum - 1) * SEARCH_SERVICE_LIMIT, pageNum * SEARCH_SERVICE_LIMIT);
+    await this.loadSearchServiceDetails(services);
 
     // ============================================================
     // ✅ GROUPEMENT DES RÉSULTATS
@@ -4282,7 +4408,7 @@ export class ProductService {
     const totalResults = companies.length + products.length + services.length;
     this.logger.log(`✅ Résultats: ${companies.length} entreprises, ${products.length} produits, ${services.length} services`);
 
-    return {
+    const response = {
       message:
         totalResults === 0
           ? await this.i18n.translate('no_search_results', lang)
@@ -4296,8 +4422,13 @@ export class ProductService {
         products: products.length,
         classifieds: classifiedsCount, // ✅ dont annonces (incluses dans products)
         services: services.length,
+        page: pageNum,
+        limit: productLimit,
+        hasMore: productCandidates > pageNum * productLimit || companyCandidates > pageNum * SEARCH_COMPANY_LIMIT || serviceCandidates > pageNum * SEARCH_SERVICE_LIMIT,
       },
     };
+    this.searchCachePut(cacheKey, response);
+    return response;
   }
 
   async createBrand(
