@@ -4036,8 +4036,11 @@ export class ProductService {
         ['attributes.values', 'attributeAllowedValues'],
         ['attributeAllowedValues.attributeValue', 'attributeAllowedValue'],
       ]),
-      this.attachVariations(products),
     ]);
+    // ✅ Variations NON envoyées dans les résultats de recherche (jusqu'à 80 tailles x couleurs par produit :
+    //    c'était l'essentiel du poids de la réponse). La fiche produit (/products/one/...) les charge.
+    //    Le champ reste présent (tableau vide) pour ne pas casser l'appli.
+    for (const p of products) (p as any).variations = [];
     const taux = await this.loadActiveTaux(products.map((p) => (p as any).company?.id));
     for (const p of products) {
       const c = (p as any).company;
