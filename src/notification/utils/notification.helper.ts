@@ -260,7 +260,7 @@ export class NotificationHelper {
     data?: any,
     entity?: string,
     entityId?: string,
-    options?: { whatsappMessage?: string | null }, // ✅ texte WhatsApp spécifique (facultatif)
+    options?: { skipWhatsApp?: boolean }, // ✅ true : pas de relais WhatsApp générique
   ) {
     const title = this.getNotificationTitle(type, lang, data);
     const content = this.getNotificationContent(type, lang, data);
@@ -281,7 +281,7 @@ export class NotificationHelper {
       type,
       webSocketData,
       undefined,
-      options?.whatsappMessage,
+      { skipWhatsApp: options?.skipWhatsApp },
     );
 
     try {

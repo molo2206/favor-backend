@@ -93,7 +93,6 @@
   "shipment.sms.created_anonymous": "تم إنشاء طردك {{trackingNumber}} بنجاح. الدعم: +243 976 902 276",
   "shipment.sms.collection_confirm": "FavorHelp\nتم تأكيد دفع طردك: {{trackingNumber}}\nالمبلغ المدفوع: {{amount}} USD\nPIN لاستلام الطرد: {{pin}}\nيرجى استخدام هذا الرمز في المكتب لاستلام طردك.",
   "shipment.inapp.created_message": "تم إنشاء طردك {{trackingNumber}} بنجاح.",
-  "shipment.whatsapp.invoice_link": "حمّل فاتورتك عبر هذا الرابط: {{link}}",
   "shipment.notification.collected_title": "استلام الطرد",
   "shipment.notification.collected_body": "تم استلام الطرد {{trackingNumber}} الخاص بـ {{clientName}} ({{clientPhone}}).",
   "shipment.operation.payment_designation": "دفع الطرد {{trackingNumber}}",

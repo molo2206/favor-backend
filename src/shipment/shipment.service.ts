@@ -61,6 +61,8 @@ import { SmsService } from 'src/users/utility/sms/sms.service';
 import { SmsQuotaService } from 'src/users/utility/sms/sms-quota.service';
 import { SmsCategory } from 'src/users/utility/sms/entity/sms-recharge.entity';
 import { formatShipmentAmount, resolveShipmentCurrency } from './shipment-currency';
+import { WhatsAppService } from 'src/notification/whatsapp/whatsapp.service';
+import { WhatsAppTemplateService } from 'src/notification/whatsapp/whatsapp-template.service';
 
 @Injectable()
 export class ShipmentService {
@@ -98,6 +100,8 @@ export class ShipmentService {
 
     @InjectRepository(UserLoyaltyEntity)
     private readonly userLoyaltyRepo: Repository<UserLoyaltyEntity>,
+    private readonly whatsappService: WhatsAppService, // 📲 module WhatsApp global
+    private readonly whatsappTemplates: WhatsAppTemplateService,
 
     @InjectRepository(CompanySettingsEntity)
     private readonly companySettingsRepo: Repository<CompanySettingsEntity>,
@@ -541,6 +545,8 @@ export class ShipmentService {
         notificationOptions.smsCategory = SmsCategory.SHIPMENT;
         notificationOptions.smsReferenceId = shipment.id;
         notificationOptions.smsReferenceType = 'SHIPMENT_CREATED';
+        // ✅ Pas de copie du SMS en texte libre sur WhatsApp : le template shipment_created part à part
+        notificationOptions.smsWhatsappText = false;
       }
 
       // Envoi (push + SMS + email)
@@ -565,19 +571,17 @@ export class ShipmentService {
       }
 
       // ============================================================
-      // Notification in-app (+ relais WhatsApp)
-      // ✅ Si le propriétaire a déjà eu une session (il utilise l'appli),
-      //    le WhatsApp contient le lien de téléchargement de la facture.
+      // WhatsApp : template shipment_created avec le lien de la facture,
+      // uniquement si le propriétaire a déjà eu une session (il utilise l'appli).
+      // ============================================================
+      void this.sendShipmentCreatedWhatsApp(shipment, currentUser).catch(() => undefined);
+
+      // ============================================================
+      // Notification in-app (sans relais WhatsApp générique)
       // ============================================================
       const createdMessage = await this.i18n.translate('shipment.inapp.created_message', lang, {
         trackingNumber: shipment.trackingNumber,
       });
-      const whatsappMessage = await this.buildShipmentWhatsAppMessage(
-        shipment.id,
-        currentUser.id,
-        String(createdMessage),
-        lang,
-      );
 
       await this.notificationHelper.sendNotification(
         this.notificationsService,
@@ -591,7 +595,7 @@ export class ShipmentService {
         },
         'SHIPMENT',
         shipment.id,
-        { whatsappMessage },
+        { skipWhatsApp: true },
       );
     } catch (error) {
       console.error('Erreur dans processShipmentNotifications:', error);
@@ -623,21 +627,67 @@ export class ShipmentService {
   }
 
   /**
-   * ✅ Texte WhatsApp de création d'un shipment :
-   *    - propriétaire avec session : message + lien pour télécharger la facture ;
-   *    - sans session (ou lien non configuré) : message seul.
+   * 📲 WhatsApp de création d'un shipment via le TEMPLATE approuvé (pas de texte libre).
+   *  - Envoyé seulement si le propriétaire a déjà eu une session et si le lien est configuré.
+   *  - Template : ligne SHIPMENT_CREATED de whatsapp_templates (nom, langue, actif, bouton),
+   *    sinon .env WHATSAPP_SHIPMENT_CREATED_TEMPLATE (défaut shipment_created) / _LANG (défaut fr).
+   *  - Variables, dans l'ordre du template Meta (.env, séparées par des virgules) :
+   *      WHATSAPP_SHIPMENT_CREATED_BODY   (défaut « colis,lien »)
+   *      WHATSAPP_SHIPMENT_CREATED_BUTTON (défaut « code » si le template a un bouton, sinon vide)
+   *    Valeurs possibles : nom, colis, lien, code (= id du shipment en base64), statut.
    */
-  private async buildShipmentWhatsAppMessage(
-    shipmentId: string,
-    ownerId: string,
-    baseMessage: string,
-    lang: string,
-  ): Promise<string> {
-    const link = this.buildShipmentInvoiceLink(shipmentId);
-    if (!link) return baseMessage;
-    if (!(await this.userHasEverHadSession(ownerId))) return baseMessage;
-    const linkText = await this.i18n.translate('shipment.whatsapp.invoice_link', lang, { link });
-    return `${baseMessage} ${linkText}`;
+  private async sendShipmentCreatedWhatsApp(shipment: Shipment, owner: UserEntity): Promise<boolean> {
+    try {
+      if (!this.whatsappService.isEnabled() || !owner?.id || !owner?.phone) return false;
+
+      const link = this.buildShipmentInvoiceLink(shipment.id);
+      if (!link) return false; // SHIPMENT_TRACKING_URL absent du .env
+      if (!(await this.userHasEverHadSession(owner.id))) return false; // n'utilise pas encore l'appli
+
+      // Réglage utilisateur : WhatsApp désactivé → pas d'envoi
+      const rows = await this.dataSource.query('SELECT whatsappEnabled FROM users WHERE id = ? LIMIT 1', [owner.id]);
+      if (Array.isArray(rows) && rows[0] && Number(rows[0].whatsappEnabled) === 0) return false;
+
+      const cfg = this.whatsappTemplates.getConfig('SHIPMENT_CREATED');
+      if (cfg && !cfg.enabled) return false; // désactivé par l'admin
+      const templateName = cfg?.templateName || process.env.WHATSAPP_SHIPMENT_CREATED_TEMPLATE || 'shipment_created';
+      const langCode = cfg?.languageCode || process.env.WHATSAPP_SHIPMENT_CREATED_LANG || 'fr';
+
+      const clean = (v: any) => String(v ?? '').replace(/\s+/g, ' ').trim();
+      const values: Record<string, string> = {
+        nom: clean(owner.fullName) || clean(owner.phone),
+        colis: clean(shipment.trackingNumber),
+        lien: link,
+        code: Buffer.from(String(shipment.id), 'utf8').toString('base64'),
+        statut: clean(shipment.status),
+      };
+      const keys = (raw: string | undefined, def: string) =>
+        (raw !== undefined ? raw : def).split(',').map((k) => k.trim()).filter(Boolean);
+
+      const bodyKeys = keys(process.env.WHATSAPP_SHIPMENT_CREATED_BODY, 'colis,lien');
+      const buttonKeys = keys(process.env.WHATSAPP_SHIPMENT_CREATED_BUTTON, cfg?.hasButton ? 'code' : '');
+
+      const components: any[] = [];
+      if (bodyKeys.length) {
+        components.push({
+          type: 'body',
+          parameters: bodyKeys.map((k) => ({ type: 'text', text: values[k] ?? '' })),
+        });
+      }
+      if (buttonKeys.length) {
+        components.push({
+          type: 'button',
+          sub_type: 'url',
+          index: '0',
+          parameters: [{ type: 'text', text: values[buttonKeys[0]] ?? '' }],
+        });
+      }
+
+      return await this.whatsappService.sendTemplate(owner.phone, templateName, langCode, components);
+    } catch (err) {
+      console.error('[Shipment] WhatsApp shipment_created non envoyé :', err);
+      return false;
+    }
   }
 
   private generateOperationReference(): string {

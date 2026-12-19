@@ -246,7 +246,7 @@ export class NotificationsService {
     type: NotificationType,
     data?: any,
     channels?: NotificationChannel[] | string[],
-    whatsappMessage?: string | null, // ✅ texte WhatsApp spécifique (sinon = message)
+    opts?: { skipWhatsApp?: boolean }, // ✅ true : pas de relais WhatsApp (envoyé à part via un template)
   ) {
     const notification = {
       title,
@@ -256,7 +256,7 @@ export class NotificationsService {
     };
     this.gateway.sendNotificationToUser(userId, notification, resolveChannels(type, channels));
     // 📲 Relais WhatsApp (non bloquant, selon réglage utilisateur + config)
-    void this.dispatchWhatsApp(userId, title, whatsappMessage || message, type);
+    if (!opts?.skipWhatsApp) void this.dispatchWhatsApp(userId, title, message, type);
   }
 
   /**

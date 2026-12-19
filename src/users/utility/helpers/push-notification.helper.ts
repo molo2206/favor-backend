@@ -85,6 +85,7 @@ export class PushNotificationHelper {
     phoneNumber: string,
     message: string,
     userId?: string,
+    opts?: { whatsappText?: boolean },
   ): Promise<boolean> {
     // 1) Si userId fourni, vérifier les préférences utilisateur
     if (userId) {
@@ -107,7 +108,7 @@ export class PushNotificationHelper {
 
     // 2) Envoi via SmsService (retourne un boolean)
     try {
-      const sent = await this.smsService.sendSms(phoneNumber, message);
+      const sent = await this.smsService.sendSms(phoneNumber, message, undefined, opts);
       if (!sent) {
         console.error(
           `[PushHelper] SmsService.sendSms a retourné false pour ${phoneNumber} (voir logs SmsService)`,
@@ -274,6 +275,8 @@ export class PushNotificationHelper {
     smsCategory?: SmsCategory;              // ✅ AJOUT
     smsReferenceId?: string;                // ✅ AJOUT
     smsReferenceType?: string;              // ✅ AJOUT
+    /** ✅ false : le SMS n'est PAS recopié en texte libre sur WhatsApp (un template part à la place) */
+    smsWhatsappText?: boolean;
     emailTo?: string;
     emailSubject?: string;
     emailTemplate?: string;
@@ -323,6 +326,7 @@ export class PushNotificationHelper {
               options.phoneNumber,
               options.smsBody,
               options.userId,
+              { whatsappText: options.smsWhatsappText },
             );
             if (smsSent) {
               console.log(
@@ -346,6 +350,7 @@ export class PushNotificationHelper {
             options.phoneNumber,
             options.smsBody,
             options.userId,
+            { whatsappText: options.smsWhatsappText },
           );
           if (!smsSent) {
             console.warn(
@@ -441,4 +446,4 @@ export class PushNotificationHelper {
       return false;
     }
   }
-}
+}

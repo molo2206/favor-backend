@@ -93,7 +93,6 @@
   "shipment.sms.created_anonymous": "Your parcel {{trackingNumber}} has been successfully created. Support: +243 976 902 276",
   "shipment.sms.collection_confirm": "FavorHelp\nPayment confirmed for your parcel: {{trackingNumber}}\nAmount paid: {{amount}} USD\nPIN to collect parcel: {{pin}}\nPlease use this code at the counter to collect your parcel.",
   "shipment.inapp.created_message": "Your parcel {{trackingNumber}} has been successfully created.",
-  "shipment.whatsapp.invoice_link": "Download your invoice via this link: {{link}}",
   "shipment.notification.collected_title": "Parcel collection",
   "shipment.notification.collected_body": "Parcel {{trackingNumber}} of {{clientName}} ({{clientPhone}}) has been collected.",
   "shipment.operation.payment_designation": "Payment for parcel {{trackingNumber}}",

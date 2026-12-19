@@ -93,7 +93,6 @@
   "shipment.sms.created_anonymous": "Votre colis {{trackingNumber}} a été créé avec succès. Support : +243 976 902 276",
   "shipment.sms.collection_confirm": "FavorHelp\nPaiement confirmé pour votre colis : {{trackingNumber}}\nMontant payé : {{amount}} USD\nPIN pour récupérer le colis : {{pin}}\nMerci d’utiliser ce code au guichet pour récupérer votre colis.",
   "shipment.inapp.created_message": "Votre colis {{trackingNumber}} a été créé avec succès.",
-  "shipment.whatsapp.invoice_link": "Téléchargez votre facture via ce lien : {{link}}",
   "shipment.notification.collected_title": "Retrait de colis",
   "shipment.notification.collected_body": "Le colis {{trackingNumber}} de {{clientName}} ({{clientPhone}}) a été récupéré.",
   "shipment.operation.payment_designation": "Paiement du colis {{trackingNumber}}",
