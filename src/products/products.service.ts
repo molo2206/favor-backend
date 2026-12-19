@@ -803,6 +803,8 @@ export class ProductService {
       // ============================================================
       const finalProduct = await manager.findOne(Product, {
         where: { id: savedProduct.id },
+        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+        relationLoadStrategy: 'query',
         relations: [
           'company',
           'company.country',
@@ -955,6 +957,8 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'category',
         'images',
@@ -1149,6 +1153,8 @@ export class ProductService {
 
         const productWithRelations = await manager.findOne(Product, {
           where: { id: updatedProduct.id },
+          // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+          relationLoadStrategy: 'query',
           relations: [
             'category',
             'brand',
@@ -1540,6 +1546,8 @@ export class ProductService {
       // ============================================================
       const finalProduct = await manager.findOne(Product, {
         where: { id: savedProduct.id },
+        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+        relationLoadStrategy: 'query',
         relations: [
           'company',
           'company.country',
@@ -1601,6 +1609,8 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'category',
         'images',
@@ -1826,6 +1836,8 @@ export class ProductService {
 
       const productWithRelations = await manager.findOne(Product, {
         where: { id: updatedProduct.id },
+        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+        relationLoadStrategy: 'query',
         relations: [
           'category',
           'images',
@@ -1862,6 +1874,8 @@ export class ProductService {
   async findOne(id: string, lang: string = 'fr'): Promise<{ message: string; data: Product }> {
     const product = await this.productRepo.findOne({
       where: { id },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -1905,6 +1919,8 @@ export class ProductService {
   ): Promise<{ message: string; data: Product }> {
     const product = await this.productRepo.findOne({
       where: { slug },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -1964,6 +1980,37 @@ export class ProductService {
     }
   }
 
+  /**
+   * ✅ Charge les variations (image + attributs) d'une liste de produits en requêtes séparées.
+   * Joindre les variations dans la même requête que images / attributs / taux multiplie les lignes
+   * (produit cartésien) : avec des dizaines de variations par produit, cela faisait exploser la mémoire (OOM).
+   * Le résultat est identique : product.variations est rempli comme avant.
+   */
+  private async attachVariations(products: Array<{ id: string } & Record<string, any>> | null | undefined): Promise<void> {
+    const list = (products || []).filter((p) => p && p.id);
+    if (!list.length) return;
+    const ids = Array.from(new Set(list.map((p) => p.id)));
+    const repo = this.productRepo.manager.getRepository(ProductVariation);
+    const byProduct = new Map<string, ProductVariation[]>();
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const rows = await repo.find({
+        where: { productId: In(chunk) },
+        relations: ['image', 'attributeValues', 'attributeValues.attribute', 'attributeValues.attributeValue'],
+        relationLoadStrategy: 'query',
+        order: { position: 'ASC' },
+      });
+      for (const v of rows) {
+        const arr = byProduct.get(v.productId);
+        if (arr) arr.push(v);
+        else byProduct.set(v.productId, [v]);
+      }
+    }
+    for (const p of list) {
+      (p as any).variations = byProduct.get(p.id) ?? [];
+    }
+  }
+
   async findByType(
     currentUser: UserEntity,
     type?: string,
@@ -1998,17 +2045,8 @@ export class ProductService {
       .leftJoinAndSelect('product.attributes', 'attributes')
       .leftJoinAndSelect('attributes.attribute', 'attribute')
       .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
-      .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      .leftJoinAndSelect('product.variations', 'variations')
-      .leftJoinAndSelect('variations.image', 'variationImage')
-      .leftJoinAndSelect(
-        'variations.attributeValues',
-        'variationAttributeValues',
-      )
-      .leftJoinAndSelect(
-        'variationAttributeValues.attribute',
-        'variationAttribute',
-      );
+      .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue');
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
 
     // ============================================================
     // ✅ FILTRE PAR COMPAGNIE
@@ -2068,6 +2106,7 @@ export class ProductService {
     queryBuilder.orderBy('product.createdAt', 'DESC');
 
     const [products, total] = await queryBuilder.getManyAndCount();
+    await this.attachVariations(products);
     const paginatedData = new PaginatedResponseDto(
       products,
       total,
@@ -2132,19 +2171,7 @@ export class ProductService {
         .leftJoinAndSelect('specificationValues.specification', 'specification');
     }
 
-    if (includeVars) {
-      queryBuilder
-        .leftJoinAndSelect('product.variations', 'variations')
-        .leftJoinAndSelect('variations.image', 'variationImage')
-        .leftJoinAndSelect(
-          'variations.attributeValues',
-          'variationAttributeValues',
-        )
-        .leftJoinAndSelect(
-          'variationAttributeValues.attribute',
-          'variationAttribute',
-        );
-    }
+    // ✅ includeVars : variations chargées à part après la requête (attachVariations)
 
     if (type) {
       queryBuilder.andWhere('product.type = :type', { type });
@@ -2292,6 +2319,7 @@ export class ProductService {
       .take(limit);
 
     const [products, total] = await queryBuilder.getManyAndCount();
+    if (includeVars) await this.attachVariations(products);
 
     return {
       message: await this.i18n.translate('published_products_retrieved', lang),
@@ -2342,7 +2370,7 @@ export class ProductService {
       .leftJoinAndSelect('product.specificationValues', 'specificationValues')
       .leftJoinAndSelect('specificationValues.specification', 'specification')
       .leftJoinAndSelect('product.attributes', 'attributes')
-      .leftJoinAndSelect('product.variations', 'variations')
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
       .where('product.status = :productStatus', {
         productStatus: ProductStatus.PUBLISHED,
       })
@@ -2410,6 +2438,7 @@ export class ProductService {
       queryBuilder.getMany(),
       queryBuilder.getCount(),
     ]);
+    await this.attachVariations(products);
 
     if (products.length === 0) {
       return {
@@ -2763,16 +2792,7 @@ export class ProductService {
       .leftJoinAndSelect('attributes.attribute', 'attribute')
       .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
       .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      .leftJoinAndSelect('product.variations', 'variations')
-      .leftJoinAndSelect('variations.image', 'variationImage')
-      .leftJoinAndSelect(
-        'variations.attributeValues',
-        'variationAttributeValues',
-      )
-      .leftJoinAndSelect(
-        'variationAttributeValues.attribute',
-        'variationAttribute',
-      )
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
       .where('product.status = :status', { status: ProductStatus.PUBLISHED });
 
     // ============================================================
@@ -2981,6 +3001,7 @@ export class ProductService {
       .skip(skip)
       .take(limit)
       .getMany();
+    await this.attachVariations(products);
 
     if (products.length === 0) {
       return {
@@ -3187,6 +3208,8 @@ export class ProductService {
 
     const [products, total] = await this.productRepo.findAndCount({
       where: { company: { id: user.activeCompanyId } },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'category',
         'category.parent',
@@ -3227,6 +3250,8 @@ export class ProductService {
 
   async groupByType(lang: string = 'fr'): Promise<Record<string, Product[]>> {
     const products = await this.productRepo.find({
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'category',
         'category.parent',
@@ -3277,6 +3302,8 @@ export class ProductService {
 
     const products = await this.productRepo.find({
       where: whereCondition,
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'category.parent',
         'category.children',
@@ -3332,6 +3359,8 @@ export class ProductService {
 
   async groupByType_First_Product(lang: string = 'fr'): Promise<Record<string, Product>> {
     const products = await this.productRepo.find({
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'company',
         'category',
@@ -3392,16 +3421,7 @@ export class ProductService {
       .leftJoinAndSelect('attributes.attribute', 'attribute')
       .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
       .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      .leftJoinAndSelect('product.variations', 'variations')
-      .leftJoinAndSelect('variations.image', 'variationImage')
-      .leftJoinAndSelect(
-        'variations.attributeValues',
-        'variationAttributeValues',
-      )
-      .leftJoinAndSelect(
-        'variationAttributeValues.attribute',
-        'variationAttribute',
-      )
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
       .where('product.status = :status', { status: ProductStatus.PUBLISHED });
 
     // ✅ Recherche intelligente (ponctuation ignorée, accents, ordre des mots, pluriel, fautes)
@@ -3410,6 +3430,7 @@ export class ProductService {
       ['product.name', 'product.type', 'product.model', 'product.slug', 'category.name', 'brand.name', 'company.companyName', 'product.description'],
       search,
     );
+    await this.attachVariations(items);
     const results = rankBySearch(items, tokens, (p) => p.name, (p) => [p.model, (p as any).brand?.name, (p as any).category?.name]);
 
     if (results.length === 0) {
@@ -3449,6 +3470,8 @@ export class ProductService {
 
     const updated = await this.productRepo.findOne({
       where: { id },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -3593,18 +3616,10 @@ export class ProductService {
       .leftJoinAndSelect('attributes.attribute', 'attribute')
       .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
       .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      .leftJoinAndSelect('product.variations', 'variations')
-      .leftJoinAndSelect('variations.image', 'variationImage')
-      .leftJoinAndSelect(
-        'variations.attributeValues',
-        'variationAttributeValues',
-      )
-      .leftJoinAndSelect(
-        'variationAttributeValues.attribute',
-        'variationAttribute',
-      )
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
       .where('product.id IN (:...productIds)', { productIds: allProductIds })
       .getMany();
+    await this.attachVariations(products);
 
     // ============================================================
     // MAPPER totalSold (avec Map pour lookup O(1))
@@ -3729,19 +3744,7 @@ export class ProductService {
         .leftJoinAndSelect('specificationValues.specification', 'specification');
     }
 
-    if (includeVars) {
-      queryBuilder
-        .leftJoinAndSelect('product.variations', 'variations')
-        .leftJoinAndSelect('variations.image', 'variationImage')
-        .leftJoinAndSelect(
-          'variations.attributeValues',
-          'variationAttributeValues',
-        )
-        .leftJoinAndSelect(
-          'variationAttributeValues.attribute',
-          'variationAttribute',
-        );
-    }
+    // ✅ includeVars : variations chargées à part après la requête (attachVariations)
 
     if (filters) {
       if (filters.categoryId) {
@@ -3790,6 +3793,7 @@ export class ProductService {
     queryBuilder.orderBy('product.createdAt', 'DESC');
 
     const products = await queryBuilder.getMany();
+    if (includeVars) await this.attachVariations(products);
 
     // ============================================================
     // ✅ OPTIMISATION : Tri unique (au lieu de 7 fois)
@@ -3918,6 +3922,8 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id: dto.productId },
+      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
+      relationLoadStrategy: 'query',
       relations: [
         'company',
         'category',
@@ -4154,10 +4160,7 @@ export class ProductService {
       .leftJoinAndSelect('attributes.attribute', 'attribute')
       .leftJoinAndSelect('attributes.values', 'attributeAllowedValues') // ✅ valeurs autorisées du produit
       .leftJoinAndSelect('attributeAllowedValues.attributeValue', 'attributeAllowedValue')
-      .leftJoinAndSelect('product.variations', 'variations')
-      .leftJoinAndSelect('variations.image', 'variationImage')
-      .leftJoinAndSelect('variations.attributeValues', 'variationAttributeValues')
-      .leftJoinAndSelect('variationAttributeValues.attribute', 'variationAttribute')
+      // ✅ variations chargées à part (attachVariations) : évite l'explosion cartésienne → OOM
       .where('product.status = :productStatus', {
         productStatus: ProductStatus.PUBLISHED,
       })
@@ -4224,6 +4227,7 @@ export class ProductService {
       productCols,
       keyword,
     );
+    await this.attachVariations(foundProducts);
     const products = rankBySearch(
       openNow ? foundProducts.filter((p) => !p.company || (p.company as any).isOpenNow === true) : foundProducts,
       words,
@@ -5039,4 +5043,4 @@ export class ProductService {
       },
     };
   }
-}
+}

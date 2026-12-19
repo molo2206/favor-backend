@@ -18,8 +18,22 @@ import { CategoryAttribute } from './entities/category_attributes.entity';
 import { CategoryEntity } from 'src/category/entities/category.entity';
 import { VariationAttributeValue } from './entities/variation_attribute_values.entity';
 import { ProductAttributeValue } from './entities/product_attribute_values.entity';
+import { ProductAttribute } from './entities/product_attributes.entity';
 
-const ATTRIBUTE_RELATIONS = ['values', 'categories', 'categories.category', 'products', 'variations'];
+// ✅ On ne charge plus 'products' / 'variations' : un attribut comme Taille ou Couleur est lié à des
+//    centaines de milliers de lignes ; les joindre faisait exploser la mémoire (OOM).
+//    Ces deux tableaux sont renvoyés vides (même format qu'avant) ; l'usage réel est compté à part.
+const ATTRIBUTE_RELATIONS = ['values', 'categories', 'categories.category'];
+
+/** Garde le même format de réponse qu'avant : products / variations présents mais vides */
+function withEmptyUsage<T>(attr: T): T {
+  if (attr && typeof attr === 'object') {
+    const a = attr as any;
+    if (!Array.isArray(a.products)) a.products = [];
+    if (!Array.isArray(a.variations)) a.variations = [];
+  }
+  return attr;
+}
 // ✅ Relations LÉGÈRES pour les listes : on NE charge PAS products/variations (évite l'explosion mémoire/OOM
 //    quand un attribut est lié à des milliers de produits). Le détail d'un attribut garde les relations complètes.
 const ATTRIBUTE_LIST_RELATIONS = ['values', 'categories', 'categories.category'];
@@ -210,7 +224,7 @@ export class AttributeService {
 
       return {
         message: 'Attribut créé avec succès',
-        data: attributeWithRelations!,
+        data: withEmptyUsage(attributeWithRelations!),
       };
     });
   }
@@ -292,7 +306,7 @@ export class AttributeService {
 
       return {
         message: 'Attribut mis à jour avec succès',
-        data: attributeWithRelations!,
+        data: withEmptyUsage(attributeWithRelations!),
       };
     });
   }
@@ -502,7 +516,7 @@ export class AttributeService {
       throw new NotFoundException(`Attribut avec l'ID ${id} non trouvé`);
     }
 
-    return attribute;
+    return withEmptyUsage(attribute);
   }
 
   async findAttributesByCategory(
@@ -512,8 +526,6 @@ export class AttributeService {
       .createQueryBuilder('attribute')
       .innerJoinAndSelect('attribute.categories', 'categoryAttr')
       .leftJoinAndSelect('attribute.values', 'values', 'values.isActive = :active', { active: true })
-      .leftJoinAndSelect('attribute.products', 'products')
-      .leftJoinAndSelect('attribute.variations', 'variations')
       .leftJoinAndSelect('categoryAttr.category', 'category')
       .where('categoryAttr.categoryId = :categoryId', { categoryId })
       .andWhere('attribute.isActive = :active', { active: true })
@@ -525,7 +537,7 @@ export class AttributeService {
 
     return {
       message: `Attributs de la catégorie ${categoryId} récupérés avec succès`,
-      data: attributes,
+      data: attributes.map((a) => withEmptyUsage(a)),
     };
   }
 
@@ -555,11 +567,12 @@ export class AttributeService {
   // Récupération filtrable
   // -------------------------------
   async findByFilterable(): Promise<Attribute[]> {
-    return await this.attributeRepo.find({
+    const list = await this.attributeRepo.find({
       where: { isFilterable: true, isActive: true },
       relations: ATTRIBUTE_RELATIONS,
       order: { position: 'ASC', name: 'ASC' },
     });
+    return list.map((a) => withEmptyUsage(a));
   }
 
   // -------------------------------
@@ -610,18 +623,16 @@ export class AttributeService {
   // Vérifie si l'attribut est utilisé
   // -------------------------------
   private async isAttributeUsed(id: string): Promise<boolean> {
-    const attribute = await this.attributeRepo.findOne({
-      where: { id },
-      relations: ['products', 'categories', 'variations'],
-    });
-
-    return !!(
-      attribute &&
-      (attribute.products.length > 0 ||
-        attribute.categories.length > 0 ||
-        attribute.variations.length > 0)
-    );
+    // ✅ Compte au lieu de charger toutes les lignes liées (évite l'OOM)
+    const m = this.attributeRepo.manager;
+    const [categories, products, variations] = await Promise.all([
+      m.count(CategoryAttribute, { where: { attributeId: id } }),
+      m.count(ProductAttribute, { where: { attributeId: id } }),
+      m.count(VariationAttributeValue, { where: { attributeId: id } }),
+    ]);
+    return categories > 0 || products > 0 || variations > 0;
   }
+
 
   // -------------------------------
   // Ajout d’une valeur unique
