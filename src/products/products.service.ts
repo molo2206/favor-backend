@@ -803,8 +803,6 @@ export class ProductService {
       // ============================================================
       const finalProduct = await manager.findOne(Product, {
         where: { id: savedProduct.id },
-        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-        relationLoadStrategy: 'query',
         relations: [
           'company',
           'company.country',
@@ -818,13 +816,9 @@ export class ProductService {
           'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-          'variations',
-          'variations.image',
-          'variations.attributeValues',
-          'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
         ],
       });
+      await this.attachVariations(finalProduct ? [finalProduct] : [], manager);
 
       if (!finalProduct) {
         throw new NotFoundException(
@@ -957,8 +951,6 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'category',
         'images',
@@ -971,11 +963,6 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
 
@@ -1153,8 +1140,6 @@ export class ProductService {
 
         const productWithRelations = await manager.findOne(Product, {
           where: { id: updatedProduct.id },
-          // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-          relationLoadStrategy: 'query',
           relations: [
             'category',
             'brand',
@@ -1167,13 +1152,9 @@ export class ProductService {
             'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-            'variations',
-            'variations.image',
-            'variations.attributeValues',
-            'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
           ],
         });
+        await this.attachVariations(productWithRelations ? [productWithRelations] : [], manager);
 
         return {
           message: await this.i18n.translate('product_updated', lang),
@@ -1546,8 +1527,6 @@ export class ProductService {
       // ============================================================
       const finalProduct = await manager.findOne(Product, {
         where: { id: savedProduct.id },
-        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-        relationLoadStrategy: 'query',
         relations: [
           'company',
           'company.country',
@@ -1562,13 +1541,9 @@ export class ProductService {
           'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-          'variations',
-          'variations.image',
-          'variations.attributeValues',
-          'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
         ],
       });
+      await this.attachVariations(finalProduct ? [finalProduct] : [], manager);
 
       if (!finalProduct) {
         throw new NotFoundException(
@@ -1609,8 +1584,6 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'category',
         'images',
@@ -1623,11 +1596,6 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
     if (!product)
@@ -1836,8 +1804,6 @@ export class ProductService {
 
       const productWithRelations = await manager.findOne(Product, {
         where: { id: updatedProduct.id },
-        // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-        relationLoadStrategy: 'query',
         relations: [
           'category',
           'images',
@@ -1850,13 +1816,9 @@ export class ProductService {
           'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-          'variations',
-          'variations.image',
-          'variations.attributeValues',
-          'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
         ],
       });
+      await this.attachVariations(productWithRelations ? [productWithRelations] : [], manager);
 
       if (!productWithRelations) {
         throw new NotFoundException(
@@ -1874,8 +1836,6 @@ export class ProductService {
   async findOne(id: string, lang: string = 'fr'): Promise<{ message: string; data: Product }> {
     const product = await this.productRepo.findOne({
       where: { id },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -1895,14 +1855,10 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
         'brand',
       ],
     });
+    await this.attachVariations(product ? [product] : []);
     if (!product) {
       throw new NotFoundException(await this.i18n.translate('product_not_found', lang));
     }
@@ -1919,8 +1875,6 @@ export class ProductService {
   ): Promise<{ message: string; data: Product }> {
     const product = await this.productRepo.findOne({
       where: { slug },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -1940,14 +1894,10 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
         'brand',
       ],
     });
+    await this.attachVariations(product ? [product] : []);
 
     if (!product) {
       throw new NotFoundException(await this.i18n.translate('product_not_found', lang));
@@ -1986,18 +1936,20 @@ export class ProductService {
    * (produit cartésien) : avec des dizaines de variations par produit, cela faisait exploser la mémoire (OOM).
    * Le résultat est identique : product.variations est rempli comme avant.
    */
-  private async attachVariations(products: Array<{ id: string } & Record<string, any>> | null | undefined): Promise<void> {
+  private async attachVariations(
+    products: Array<{ id: string } & Record<string, any>> | null | undefined,
+    manager?: EntityManager, // dans une transaction : utiliser le même manager (voit les lignes non encore validées)
+  ): Promise<void> {
     const list = (products || []).filter((p) => p && p.id);
     if (!list.length) return;
     const ids = Array.from(new Set(list.map((p) => p.id)));
-    const repo = this.productRepo.manager.getRepository(ProductVariation);
+    const repo = (manager ?? this.productRepo.manager).getRepository(ProductVariation);
     const byProduct = new Map<string, ProductVariation[]>();
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
       const rows = await repo.find({
         where: { productId: In(chunk) },
         relations: ['image', 'attributeValues', 'attributeValues.attribute', 'attributeValues.attributeValue'],
-        relationLoadStrategy: 'query',
         order: { position: 'ASC' },
       });
       for (const v of rows) {
@@ -3208,8 +3160,6 @@ export class ProductService {
 
     const [products, total] = await this.productRepo.findAndCount({
       where: { company: { id: user.activeCompanyId } },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'category',
         'category.parent',
@@ -3226,16 +3176,12 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
       skip,
       take: limit,
       order: { createdAt: 'DESC' },
     });
+    await this.attachVariations(products);
 
     return {
       message: await this.i18n.translate('products_retrieved', lang),
@@ -3250,8 +3196,6 @@ export class ProductService {
 
   async groupByType(lang: string = 'fr'): Promise<Record<string, Product[]>> {
     const products = await this.productRepo.find({
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'category',
         'category.parent',
@@ -3269,13 +3213,9 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
+    await this.attachVariations(products);
 
     const grouped = products.reduce(
       (acc, product) => {
@@ -3302,8 +3242,6 @@ export class ProductService {
 
     const products = await this.productRepo.find({
       where: whereCondition,
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'category.parent',
         'category.children',
@@ -3319,13 +3257,9 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
+    await this.attachVariations(products);
 
     const grouped = new Map<
       string,
@@ -3359,8 +3293,6 @@ export class ProductService {
 
   async groupByType_First_Product(lang: string = 'fr'): Promise<Record<string, Product>> {
     const products = await this.productRepo.find({
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'company',
         'category',
@@ -3375,14 +3307,10 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
       order: { createdAt: 'ASC' },
     });
+    await this.attachVariations(products);
 
     const grouped: Record<string, Product> = {};
 
@@ -3470,8 +3398,6 @@ export class ProductService {
 
     const updated = await this.productRepo.findOne({
       where: { id },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'company',
         'company.tauxCompanies',
@@ -3489,13 +3415,9 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
+    await this.attachVariations(updated ? [updated] : []);
     if (!updated) {
       throw new NotFoundException(await this.i18n.translate('product_not_found', lang));
     }
@@ -3922,8 +3844,6 @@ export class ProductService {
 
     const product = await this.productRepo.findOne({
       where: { id: dto.productId },
-      // ✅ Une requête par relation : évite l'explosion cartésienne (images x attributs x variations) → OOM
-      relationLoadStrategy: 'query',
       relations: [
         'company',
         'category',
@@ -3939,13 +3859,9 @@ export class ProductService {
         'attributes.attribute',
           'attributes.values',
           'attributes.values.attributeValue',
-        'variations',
-        'variations.image',
-        'variations.attributeValues',
-        'variations.attributeValues.attribute',
-          'variations.attributeValues.attributeValue',
       ],
     });
+    await this.attachVariations(product ? [product] : []);
 
     if (!product) throw new NotFoundException(await this.i18n.translate('product_not_found', lang));
 
