@@ -72,9 +72,14 @@ export class LtaController {
     @Query('search') search?: string,
     @Query('type') type?: string,
     @Query('status') status?: string,
+    @Query('companyId') companyId?: string,
   ): Promise<any> {
     const lang = this.extractLanguage(req);
-    if (!user.activeCompanyId) {
+    // ✅ Le super admin n'a pas besoin d'entreprise active : il voit toutes les LTA
+    const isSuper = ['SUPER ADMIN', 'SUPER_ADMIN'].includes(
+      String(user.role).toUpperCase(),
+    );
+    if (!isSuper && !user.activeCompanyId) {
       throw new BadRequestException(
         await this.i18n.translate('lta.no_active_company', lang),
       );
@@ -93,6 +98,7 @@ export class LtaController {
       type,
       status,
       lang,
+      companyId,
     );
   }
 

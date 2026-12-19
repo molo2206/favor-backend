@@ -981,19 +981,28 @@ export class LtaService {
     type?: string,
     status?: string,
     lang: string = 'fr',
+    filterCompanyId?: string,
   ): Promise<any> {
     try {
       const skip = (page - 1) * limit;
-      const activeCompanyId = currentUser.activeCompanyId;
+      // ✅ Super admin : voit les LTA de TOUTES les entreprises
+      //    (filtre optionnel ?companyId= pour n'en voir qu'une)
+      const isSuper = ['SUPER ADMIN', 'SUPER_ADMIN'].includes(
+        String(currentUser.role).toUpperCase(),
+      );
+      const activeCompanyId = isSuper
+        ? filterCompanyId || null
+        : currentUser.activeCompanyId;
 
-      if (!activeCompanyId) {
+      if (!isSuper && !activeCompanyId) {
         throw new BadRequestException(
           await this.i18n.translate('lta.no_active_company', lang),
         );
       }
 
-      const companyFilter =
-        '(lta.shipperId = :companyId OR lta.consigneeId = :companyId OR lta.Issued_byId = :companyId)';
+      const companyFilter = activeCompanyId
+        ? '(lta.shipperId = :companyId OR lta.consigneeId = :companyId OR lta.Issued_byId = :companyId)'
+        : '1 = 1';
 
       const baseQuery = this.ltaRepository
         .createQueryBuilder('lta')

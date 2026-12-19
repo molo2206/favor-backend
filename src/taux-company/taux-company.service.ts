@@ -35,12 +35,14 @@ export class TauxCompanyService {
     }
 
     await this.tauxCompanyRepository.update({ companyId, isActive: true }, { isActive: false });
-    // Créer le taux avec les valeurs statiques
+    // Devise choisie par l'entreprise (CDF par défaut, comme avant)
+    const currency = createTauxCompanyDto.currency ?? 'CDF';
+
     const taux = this.tauxCompanyRepository.create({
-      value: createTauxCompanyDto.value, // uniquement la valeur vient du client
-      name: 'Taux initial CDF', // statique
-      currency: 'CDF', // statique
-      isActive: true, // statique
+      value: createTauxCompanyDto.value,
+      name: `Taux initial ${currency}`,
+      currency,
+      isActive: true,
       company,
     });
 

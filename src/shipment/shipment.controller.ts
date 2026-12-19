@@ -195,6 +195,7 @@ export class ShipmentController {
     @Query('search') search?: string,
     @Query('type') type?: string,
     @Query('status') status?: string,
+    @Query('companyId') companyId?: string,
   ) {
     const lang = this.extractLanguage(req);
     const pageNumber = page ? parseInt(page, 10) : 1;
@@ -209,6 +210,7 @@ export class ShipmentController {
       type,
       status,
       lang,
+      companyId,
     );
   }
 

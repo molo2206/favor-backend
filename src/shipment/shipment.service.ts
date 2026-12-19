@@ -2869,10 +2869,18 @@ export class ShipmentService {
     type?: string,
     status?: string,
     lang: string = 'fr',
+    filterCompanyId?: string,
   ): Promise<any> {
     const skip = (page - 1) * limit;
-    const activeCompanyId = currentUser.activeCompanyId;
-    if (!activeCompanyId) {
+    // ✅ Super admin : voit les shipments de TOUTES les entreprises
+    //    (filtre optionnel ?companyId= pour n'en voir qu'une)
+    const isSuperAdmin = ['SUPER ADMIN', 'SUPER_ADMIN'].includes(
+      String(currentUser.role).toUpperCase(),
+    );
+    const activeCompanyId = isSuperAdmin
+      ? filterCompanyId || null
+      : currentUser.activeCompanyId;
+    if (!isSuperAdmin && !activeCompanyId) {
       throw new BadRequestException(
         await this.i18n.translate('shipment.error.no_active_company', lang),
       );
@@ -2896,10 +2904,12 @@ export class ShipmentService {
       .leftJoinAndSelect('shipment.deliveryCompany', 'deliveryCompany')
       .leftJoinAndSelect('deliveryCompany.invoiceConfiguration', 'deliveryInvoiceConfig');  // âœ… AJOUT
 
-    queryBuilder.andWhere(
-      '(shipment.pickupCompanyId = :companyId OR shipment.shippingCompanyId = :companyId OR shipment.deliveryCompanyId = :companyId)',
-      { companyId: activeCompanyId },
-    );
+    if (activeCompanyId) {
+      queryBuilder.andWhere(
+        '(shipment.pickupCompanyId = :companyId OR shipment.shippingCompanyId = :companyId OR shipment.deliveryCompanyId = :companyId)',
+        { companyId: activeCompanyId },
+      );
+    }
 
     if (type && type.trim() !== '') {
       switch (type.toLowerCase()) {
