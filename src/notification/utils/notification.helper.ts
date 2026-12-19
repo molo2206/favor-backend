@@ -260,6 +260,7 @@ export class NotificationHelper {
     data?: any,
     entity?: string,
     entityId?: string,
+    options?: { whatsappMessage?: string | null }, // ✅ texte WhatsApp spécifique (facultatif)
   ) {
     const title = this.getNotificationTitle(type, lang, data);
     const content = this.getNotificationContent(type, lang, data);
@@ -279,6 +280,8 @@ export class NotificationHelper {
       content,
       type,
       webSocketData,
+      undefined,
+      options?.whatsappMessage,
     );
 
     try {

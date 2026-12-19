@@ -565,8 +565,20 @@ export class ShipmentService {
       }
 
       // ============================================================
-      // Notification in-app
+      // Notification in-app (+ relais WhatsApp)
+      // ✅ Si le propriétaire a déjà eu une session (il utilise l'appli),
+      //    le WhatsApp contient le lien de téléchargement de la facture.
       // ============================================================
+      const createdMessage = await this.i18n.translate('shipment.inapp.created_message', lang, {
+        trackingNumber: shipment.trackingNumber,
+      });
+      const whatsappMessage = await this.buildShipmentWhatsAppMessage(
+        shipment.id,
+        currentUser.id,
+        String(createdMessage),
+        lang,
+      );
+
       await this.notificationHelper.sendNotification(
         this.notificationsService,
         currentUser.id,
@@ -575,20 +587,57 @@ export class ShipmentService {
         {
           trackingNumber: shipment.trackingNumber,
           status: shipment.status,
-          message: await this.i18n.translate(
-            'shipment.inapp.created_message',
-            lang,
-            {
-              trackingNumber: shipment.trackingNumber,
-            },
-          ),
+          message: createdMessage,
         },
         'SHIPMENT',
         shipment.id,
+        { whatsappMessage },
       );
     } catch (error) {
       console.error('Erreur dans processShipmentNotifications:', error);
     }
+  }
+
+  /**
+   * ✅ Lien public de la facture d'un shipment :
+   *    SHIPMENT_TRACKING_URL (.env) + base64(id du shipment).
+   *    Ex. https://test.favorhelp.com/livraison/i.NGM3MWNh...
+   *    Retourne null si la variable n'est pas configurée.
+   */
+  private buildShipmentInvoiceLink(shipmentId: string): string | null {
+    const base = (process.env.SHIPMENT_TRACKING_URL || '').trim();
+    if (!base || !shipmentId) return null;
+    return base + Buffer.from(String(shipmentId), 'utf8').toString('base64');
+  }
+
+  /** ✅ L'utilisateur a-t-il déjà eu au moins une session (= il utilise l'application) ? */
+  private async userHasEverHadSession(userId: string): Promise<boolean> {
+    if (!userId) return false;
+    try {
+      const rows = await this.dataSource.query('SELECT 1 FROM user_sessions WHERE userId = ? LIMIT 1', [userId]);
+      return Array.isArray(rows) && rows.length > 0;
+    } catch (err) {
+      console.error('[Shipment] Vérification de session impossible :', err);
+      return false;
+    }
+  }
+
+  /**
+   * ✅ Texte WhatsApp de création d'un shipment :
+   *    - propriétaire avec session : message + lien pour télécharger la facture ;
+   *    - sans session (ou lien non configuré) : message seul.
+   */
+  private async buildShipmentWhatsAppMessage(
+    shipmentId: string,
+    ownerId: string,
+    baseMessage: string,
+    lang: string,
+  ): Promise<string> {
+    const link = this.buildShipmentInvoiceLink(shipmentId);
+    if (!link) return baseMessage;
+    if (!(await this.userHasEverHadSession(ownerId))) return baseMessage;
+    const linkText = await this.i18n.translate('shipment.whatsapp.invoice_link', lang, { link });
+    return `${baseMessage} ${linkText}`;
   }
 
   private generateOperationReference(): string {

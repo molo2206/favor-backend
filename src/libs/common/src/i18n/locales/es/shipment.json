@@ -93,6 +93,7 @@
   "shipment.sms.created_anonymous": "Su paquete {{trackingNumber}} ha sido creado con éxito. Soporte: +243 976 902 276",
   "shipment.sms.collection_confirm": "FavorHelp\nPago confirmado para su paquete: {{trackingNumber}}\nMonto pagado: {{amount}} USD\nPIN para retirar el paquete: {{pin}}\nPor favor, utilice este código en la ventanilla para retirar su paquete.",
   "shipment.inapp.created_message": "Su paquete {{trackingNumber}} ha sido creado con éxito.",
+  "shipment.whatsapp.invoice_link": "Descargue su factura a través de este enlace: {{link}}",
   "shipment.notification.collected_title": "Retiro de paquete",
   "shipment.notification.collected_body": "El paquete {{trackingNumber}} de {{clientName}} ({{clientPhone}}) ha sido retirado.",
   "shipment.operation.payment_designation": "Pago del paquete {{trackingNumber}}",

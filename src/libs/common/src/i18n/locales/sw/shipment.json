@@ -93,6 +93,7 @@
   "shipment.sms.created_anonymous": "Mfuko wako {{trackingNumber}} umeundwa kwa mafanikio. Msaada: +243 976 902 276",
   "shipment.sms.collection_confirm": "FavorHelp\nMalipo yamethibitishwa kwa mfuko wako: {{trackingNumber}}\nKiasi kilicholipwa: {{amount}} USD\nPIN ya kukusanya mfuko: {{pin}}\nTafadhali tumia nambari hii kaunta kukusanya mfuko wako.",
   "shipment.inapp.created_message": "Mfuko wako {{trackingNumber}} umeundwa kwa mafanikio.",
+  "shipment.whatsapp.invoice_link": "Pakua ankara yako kupitia kiungo hiki: {{link}}",
   "shipment.notification.collected_title": "Ukusanyaji wa mfuko",
   "shipment.notification.collected_body": "Mfuko {{trackingNumber}} wa {{clientName}} ({{clientPhone}}) umekusanywa.",
   "shipment.operation.payment_designation": "Malipo ya mfuko {{trackingNumber}}",

@@ -246,6 +246,7 @@ export class NotificationsService {
     type: NotificationType,
     data?: any,
     channels?: NotificationChannel[] | string[],
+    whatsappMessage?: string | null, // ✅ texte WhatsApp spécifique (sinon = message)
   ) {
     const notification = {
       title,
@@ -255,7 +256,7 @@ export class NotificationsService {
     };
     this.gateway.sendNotificationToUser(userId, notification, resolveChannels(type, channels));
     // 📲 Relais WhatsApp (non bloquant, selon réglage utilisateur + config)
-    void this.dispatchWhatsApp(userId, title, message, type);
+    void this.dispatchWhatsApp(userId, title, whatsappMessage || message, type);
   }
 
   /**
@@ -937,4 +938,4 @@ export class NotificationsService {
       { data: this.stringifyData(newData) },
     );
   }
-}
+}
