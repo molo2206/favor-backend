@@ -632,7 +632,7 @@ export class ShipmentService {
    *  - Template : ligne SHIPMENT_CREATED de whatsapp_templates (nom, langue, actif, bouton),
    *    sinon .env WHATSAPP_SHIPMENT_CREATED_TEMPLATE (défaut shipment_created) / _LANG (défaut fr).
    *  - Variables, dans l'ordre du template Meta (.env, séparées par des virgules) :
-   *      WHATSAPP_SHIPMENT_CREATED_BODY   (défaut « colis,lien »)
+   *      WHATSAPP_SHIPMENT_CREATED_BODY   (défaut « nom,colis,lien »)
    *      WHATSAPP_SHIPMENT_CREATED_BUTTON (défaut « code » si le template a un bouton, sinon vide)
    *    Valeurs possibles : nom, colis, lien, code (= id du shipment en base64), statut.
    */
@@ -664,7 +664,7 @@ export class ShipmentService {
       const keys = (raw: string | undefined, def: string) =>
         (raw !== undefined ? raw : def).split(',').map((k) => k.trim()).filter(Boolean);
 
-      const bodyKeys = keys(process.env.WHATSAPP_SHIPMENT_CREATED_BODY, 'colis,lien');
+      const bodyKeys = keys(process.env.WHATSAPP_SHIPMENT_CREATED_BODY, 'nom,colis,lien');
       const buttonKeys = keys(process.env.WHATSAPP_SHIPMENT_CREATED_BUTTON, cfg?.hasButton ? 'code' : '');
 
       const components: any[] = [];
