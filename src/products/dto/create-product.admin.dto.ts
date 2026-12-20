@@ -10,6 +10,7 @@ import {
   IsInt,
   Min,
   IsBoolean,
+  Matches,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { ProductStatus } from 'src/products/enum/product.status.enum';
@@ -202,6 +203,12 @@ export class CreateProductAdminDto {
   @Type(() => Number)
   @IsNumber()
   price?: number;
+
+  /** ✅ Devise des prix (USD, CDF, XOF…) — facultatif, USD par défaut. */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[A-Z0-9]{2,10}$/, { message: 'currency doit être un code devise de 2 à 10 caractères (ex. USD, CDF)' })
+  currency?: string;
 
   @IsOptional()
   @Type(() => Number)

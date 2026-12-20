@@ -1192,6 +1192,7 @@ export class ProductService {
       name: string;
       price?: number;
       detailPrice?: number;
+      currency?: string;
       image?: string | null;
       description?: string | null;
       categoryId?: string;
@@ -1230,6 +1231,9 @@ export class ProductService {
         ...(dto.id ? { id: dto.id } : {}),
         name,
         price: dto.price ?? 0,
+        currency: /^[A-Z0-9]{2,10}$/.test(String(dto.currency ?? '').trim().toUpperCase())
+          ? String(dto.currency).trim().toUpperCase()
+          : 'USD',
         detail: dto.detailPrice ?? undefined,
         description: dto.description ?? undefined,
         image: dto.image ?? undefined,
@@ -2498,6 +2502,7 @@ export class ProductService {
         name: product.name || '',
         description: product.description || '',
         price: product.price,
+        currency: product.currency ?? 'USD',
         detail_price_original: product.detail_price_original,
         gros_price_original: product.gros_price_original,
         detail: product.detail,

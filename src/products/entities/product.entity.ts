@@ -69,6 +69,10 @@ export class Product {
   })
   price: number;
 
+  /** ✅ Devise des prix du produit (code devise, 10 caractères max : USD, CDF, XOF…). Défaut USD. */
+  @Column({ type: 'varchar', length: 10, nullable: true, default: 'USD' })
+  currency?: string | null;
+
   @Column({
     type: 'decimal',
     precision: 10,
@@ -521,4 +525,4 @@ export class Product {
   // Le propriétaire peut couper les commentaires de la vidéo du produit.
   @Column({ type: 'boolean', default: true })
   commentsEnabled: boolean;
-}
+}
