@@ -1,8 +1,14 @@
 // update-exchange-rate.dto.ts
-import { IsOptional, IsString, IsNumber, IsBoolean, Min } from 'class-validator';
+import { IsOptional, IsString, IsNumber, IsBoolean, Min, Matches } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class UpdateExchangeRateDto {
+  @ApiProperty({ example: 'CDF', description: 'Devise de référence : 1 baseCurrency = value currency', required: false })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9]{2,10}$/, { message: 'baseCurrency doit être un code devise de 2 à 10 caractères' })
+  baseCurrency?: string;
+
   @ApiProperty({ example: 'USD', description: 'Devise', required: false })
   @IsOptional()
   @IsString()

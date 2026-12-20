@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { CurrencyGraph, loadRatePairs } from 'src/Exchange/currency-graph';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 import { I18nService } from 'src/libs/common/src';
@@ -30,38 +31,42 @@ export type FinanceListContext = {
   user: UserEntity;
 };
 
-/** Taux de change en mémoire pendant une requête (exchange_rates : unités pour 1 USD) */
+/**
+ * Taux de change en mémoire pendant une requête.
+ * ✅ exchange_rates = PAIRES « 1 baseCurrency = value currency » : conversion directe, inverse
+ *    ou via d'autres devises (plus de devise pivot unique). rate() garde son sens : unités pour 1 USD.
+ */
 export class RateCache {
-  private readonly cache = new Map<string, number | null>();
+  private graph: Promise<CurrencyGraph> | null = null;
   readonly missing = new Set<string>();
 
   constructor(private readonly m: EntityManager) { }
 
+  private getGraph(): Promise<CurrencyGraph> {
+    if (!this.graph) this.graph = loadRatePairs((sql, params) => this.m.query(sql, params)).then((p) => new CurrencyGraph(p));
+    return this.graph;
+  }
+
   async rate(currency: string): Promise<number | null> {
     const cur = String(currency || '').trim().toUpperCase();
     if (!cur) return null;
-    if (this.cache.has(cur)) return this.cache.get(cur)!;
-    const rows = await this.m.query(
-      'SELECT `value` FROM `exchange_rates` WHERE `currency` = ? AND `deleted` = 0 AND `status` = 1 ORDER BY `updatedAt` DESC LIMIT 1',
-      [cur],
-    );
-    let v = Number(rows?.[0]?.value);
-    if (!(v > 0)) v = cur === 'USD' ? 1 : NaN;
-    const out = v > 0 ? v : null;
-    this.cache.set(cur, out);
-    return out;
+    return (await this.getGraph()).perUsd(cur);
   }
 
-  /** Convertit ; null (et devise notée dans `missing`) si un taux manque */
+  /** Convertit ; null (et devise notée dans `missing`) si aucun taux ne relie les deux devises */
   async convert(amount: number, from: string, to: string): Promise<number | null> {
     const f = String(from || '').toUpperCase();
     const t = String(to || '').toUpperCase();
     if (!f || !t || f === t) return round2(amount);
-    const [rf, rt] = await Promise.all([this.rate(f), this.rate(t)]);
-    if (!rf) this.missing.add(f);
-    if (!rt) this.missing.add(t);
-    if (!rf || !rt) return null;
-    return round2((Number(amount) / rf) * rt);
+    const graph = await this.getGraph();
+    const r = graph.rate(f, t);
+    if (!r) {
+      if (!graph.has(f)) this.missing.add(f);
+      if (!graph.has(t)) this.missing.add(t);
+      if (graph.has(f) && graph.has(t)) this.missing.add(t);
+      return null;
+    }
+    return round2(Number(amount) * r.rate);
   }
 }
 

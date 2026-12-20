@@ -231,6 +231,21 @@ export class ExchangeRateController {
     }
 
     /**
+     * 💱 Convertir un montant entre deux devises quelconques (public).
+     * GET /exchange-rates/convert?amount=10000&from=CDF&to=XOF
+     * Utilise le taux direct, sinon l'inverse, sinon un chemin via d'autres paires.
+     */
+    @Get('convert')
+    async convert(
+        @Query('amount') amount: string,
+        @Query('from') from: string,
+        @Query('to') to: string,
+    ) {
+        const data = await this.exchangeRateService.convert(Number(amount ?? 1), from, to);
+        return { message: 'Conversion effectuée avec succès', data };
+    }
+
+    /**
      * Récupérer un taux de change par ID
      */
     @Get(':id')

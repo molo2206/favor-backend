@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ExchangeRateEntity } from 'src/Exchange/entities/exchange-rate.entity';
+import { CurrencyGraph, loadRatePairs } from 'src/Exchange/currency-graph';
 import { City } from 'src/company/entities/city.entity';
 import { I18nService } from 'src/libs/common/src';
 
@@ -34,29 +35,38 @@ export class RideCurrencyService {
     return fromCity || this.norm(this.config.get<string>('RIDE_PRICING_CURRENCY')) || 'USD';
   }
 
-  /** Taux d'une devise : nombre d'unités pour 1 USD (USD = 1) */
+  // ✅ exchange_rates = PAIRES « 1 baseCurrency = value currency » (plus de devise pivot unique)
+  private graphCache: { graph: CurrencyGraph; at: number } | null = null;
+
+  private async graph(): Promise<CurrencyGraph> {
+    const now = Date.now();
+    if (this.graphCache && now - this.graphCache.at < 30_000) return this.graphCache.graph;
+    const pairs = await loadRatePairs((sql, params) => this.rateRepo.query(sql, params));
+    const graph = new CurrencyGraph(pairs);
+    this.graphCache = { graph, at: now };
+    return graph;
+  }
+
+  /** Taux d'une devise : nombre d'unités pour 1 USD (USD = 1), calculé via les paires */
   async rate(currency: string): Promise<number | null> {
     const cur = this.norm(currency);
     if (!cur) return null;
-    const row = await this.rateRepo.findOne({ where: { currency: cur, deleted: false, status: true } });
-    const v = Number(row?.value);
-    if (v > 0) return v;
-    return cur === 'USD' ? 1 : null;
+    return (await this.graph()).perUsd(cur);
   }
 
   private round2(n: number) {
     return Math.round(Number(n) * 100) / 100;
   }
 
-  /** Convertit un montant ; null si un taux manque */
+  /** Convertit un montant (taux direct, inverse ou via d'autres devises) ; null si aucun taux */
   async convert(amount: number | null | undefined, from: string | null | undefined, to: string | null | undefined): Promise<number | null> {
     if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return null;
     const f = this.norm(from);
     const t = this.norm(to);
     if (!f || !t || f === t) return this.round2(Number(amount));
-    const [rf, rt] = await Promise.all([this.rate(f), this.rate(t)]);
-    if (!rf || !rt) return null;
-    return this.round2((Number(amount) / rf) * rt);
+    const r = (await this.graph()).rate(f, t);
+    if (!r) return null;
+    return this.round2(Number(amount) * r.rate);
   }
 
   /** Comme convert, mais refuse (erreur traduite) si le taux est introuvable : jamais de mauvais montant */

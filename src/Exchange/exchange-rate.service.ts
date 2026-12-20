@@ -15,6 +15,7 @@ import { HttpService } from '@nestjs/axios'; // ✅ Ajout
 import { Country } from 'src/company/entities/country.entity';
 import * as os from 'os';
 import { UserSettingsEntity } from 'src/users/entities/user-settings.entity';
+import { CurrencyGraph, loadRatePairs, normCurrency } from './currency-graph';
 
 const countryCurrencyMap: Record<string, {
     countryId: string;
@@ -77,31 +78,41 @@ export class ExchangeRateService {
      * Créer un taux de change
      */
     async create(dto: CreateExchangeRateDto) {
-        // ✅ Vérifier si la devise existe déjà
-        const existing = await this.exchangeRateRepo.findOne({
-            where: {
-                currency: dto.currency.toUpperCase(),
-                deleted: false,
-            },
-        });
+        const baseCurrency = normCurrency(dto.baseCurrency) || 'USD';
+        const currency = normCurrency(dto.currency);
+        if (!currency) throw new BadRequestException('La devise est obligatoire');
+        if (baseCurrency === currency) {
+            throw new BadRequestException(`La devise de référence et la devise doivent être différentes (${currency})`);
+        }
+        if (!(Number(dto.value) > 0)) throw new BadRequestException('Le taux doit être supérieur à 0');
 
-        if (existing) {
-            throw new BadRequestException(
-                `Un taux de change existe déjà pour la devise ${dto.currency}`
-            );
+        // ✅ Une seule ligne par PAIRE (baseCurrency → currency) — unicité en base
+        const existing = await this.exchangeRateRepo.findOne({ where: { baseCurrency, currency } });
+        if (existing && !existing.deleted) {
+            throw new BadRequestException(`Un taux existe déjà pour ${baseCurrency} → ${currency}`);
+        }
+        if (existing && existing.deleted) {
+            // Paire supprimée auparavant : on la réactive avec le nouveau taux (pas de doublon)
+            existing.value = dto.value;
+            existing.status = dto.status ?? true;
+            existing.deleted = false;
+            const restored = await this.exchangeRateRepo.save(existing);
+            this.invalidateGraph();
+            this.logger.log(`✅ Taux de change réactivé: 1 ${restored.baseCurrency} = ${restored.value} ${restored.currency}`);
+            return { message: 'Taux de change créé avec succès', data: restored };
         }
 
         const rate = this.exchangeRateRepo.create({
-            currency: dto.currency.toUpperCase(),
+            baseCurrency,
+            currency,
             value: dto.value,
             status: dto.status ?? true,
             deleted: false,
         });
-
         const saved = await this.exchangeRateRepo.save(rate);
+        this.invalidateGraph();
 
-        this.logger.log(`✅ Taux de change créé: ${saved.currency} = ${saved.value}`);
-
+        this.logger.log(`✅ Taux de change créé: 1 ${saved.baseCurrency} = ${saved.value} ${saved.currency}`);
         return {
             message: 'Taux de change créé avec succès',
             data: saved,
@@ -162,23 +173,85 @@ export class ExchangeRateService {
      * Récupérer un taux de change par devise
      */
     async findByCurrency(currency: string) {
+        const cur = normCurrency(currency);
+        // ✅ Taux par rapport au USD : ligne USD → devise si elle existe, sinon calculé via les autres paires
         const rate = await this.exchangeRateRepo.findOne({
-            where: {
-                currency: currency.toUpperCase(),
-                deleted: false,
-                status: true,
-            },
+            where: { baseCurrency: 'USD', currency: cur, deleted: false, status: true },
         });
-
-        if (!rate) {
-            throw new NotFoundException(
-                `Taux de change pour la devise ${currency} non trouvé`
-            );
+        if (rate) {
+            return { message: 'Taux de change récupéré avec succès', data: rate };
         }
 
+        const graph = await this.getGraph();
+        const perUsd = graph.perUsd(cur);
+        if (perUsd === null) {
+            throw new NotFoundException(`Taux de change pour la devise ${currency} non trouvé`);
+        }
+        const r = graph.rate('USD', cur);
         return {
             message: 'Taux de change récupéré avec succès',
-            data: rate,
+            data: {
+                id: null,
+                baseCurrency: 'USD',
+                currency: cur,
+                value: Number(perUsd.toFixed(6)),
+                status: true,
+                deleted: false,
+                computed: true, // calculé à partir d'autres paires
+                path: r?.path ?? [],
+            },
+        };
+    }
+
+    // ============================================================
+    // 💱 CONVERSION ENTRE N'IMPORTE QUELLES DEVISES (paires exchange_rates)
+    // ============================================================
+    private graphCache: { graph: CurrencyGraph; at: number } | null = null;
+    private static readonly GRAPH_TTL_MS = 30_000;
+
+    /** Paires actives en mémoire (30 s), rechargées après toute modification */
+    async getGraph(): Promise<CurrencyGraph> {
+        const now = Date.now();
+        if (this.graphCache && now - this.graphCache.at < ExchangeRateService.GRAPH_TTL_MS) {
+            return this.graphCache.graph;
+        }
+        const pairs = await loadRatePairs((sql, params) => this.exchangeRateRepo.query(sql, params));
+        const graph = new CurrencyGraph(pairs);
+        this.graphCache = { graph, at: now };
+        return graph;
+    }
+
+    invalidateGraph() {
+        this.graphCache = null;
+    }
+
+    /** Taux de `from` vers `to` (1 from = rate to) */
+    async rateBetween(from: string, to: string) {
+        const graph = await this.getGraph();
+        return graph.rate(from, to);
+    }
+
+    /** Convertit un montant ; erreur claire si aucun chemin de conversion */
+    async convert(amount: number, from: string, to: string) {
+        const f = normCurrency(from);
+        const t = normCurrency(to);
+        if (!f || !t) throw new BadRequestException('Les devises from et to sont obligatoires');
+        const value = Number(amount);
+        if (!Number.isFinite(value)) throw new BadRequestException('Montant invalide');
+
+        const graph = await this.getGraph();
+        const r = graph.rate(f, t);
+        if (!r) {
+            throw new NotFoundException(`Aucun taux de change disponible pour convertir ${f} en ${t}`);
+        }
+        return {
+            amount: value,
+            from: f,
+            to: t,
+            rate: Number(r.rate.toFixed(8)),
+            result: Math.round(value * r.rate * 100) / 100,
+            method: r.method, // same | direct | inverse | path
+            path: r.path,
         };
     }
 
@@ -196,31 +269,40 @@ export class ExchangeRateService {
             );
         }
 
-        // ✅ Vérifier les doublons si la devise change
-        if (dto.currency) {
+        // ✅ Nouvelle paire après modification (devise et / ou devise de référence)
+        const newBase = dto.baseCurrency !== undefined ? normCurrency(dto.baseCurrency) || 'USD' : normCurrency(rate.baseCurrency) || 'USD';
+        const newCurrency = dto.currency !== undefined ? normCurrency(dto.currency) : normCurrency(rate.currency);
+        if (!newCurrency) throw new BadRequestException('La devise est obligatoire');
+        if (newBase === newCurrency) {
+            throw new BadRequestException(`La devise de référence et la devise doivent être différentes (${newCurrency})`);
+        }
+        if (dto.value !== undefined && !(Number(dto.value) > 0)) {
+            throw new BadRequestException('Le taux doit être supérieur à 0');
+        }
+        if (dto.baseCurrency !== undefined || dto.currency !== undefined) {
             const existing = await this.exchangeRateRepo.findOne({
-                where: {
-                    currency: dto.currency.toUpperCase(),
-                    deleted: false,
-                },
+                where: { baseCurrency: newBase, currency: newCurrency },
             });
-
             if (existing && existing.id !== id) {
-                throw new BadRequestException(
-                    `Un taux de change existe déjà pour la devise ${dto.currency}`
-                );
+                if (!existing.deleted) {
+                    throw new BadRequestException(`Un taux existe déjà pour ${newBase} → ${newCurrency}`);
+                }
+                // Ancienne ligne supprimée de la même paire : on l'efface pour respecter l'unicité
+                await this.exchangeRateRepo.remove(existing);
             }
         }
 
         // ✅ Mettre à jour
-        if (dto.currency) rate.currency = dto.currency.toUpperCase();
+        rate.baseCurrency = newBase;
+        rate.currency = newCurrency;
         if (dto.value !== undefined) rate.value = dto.value;
         if (dto.status !== undefined) rate.status = dto.status;
         if (dto.deleted !== undefined) rate.deleted = dto.deleted;
 
         const updated = await this.exchangeRateRepo.save(rate);
+        this.invalidateGraph();
 
-        this.logger.log(`✅ Taux de change mis à jour: ${updated.currency} = ${updated.value}`);
+        this.logger.log(`✅ Taux de change mis à jour: 1 ${updated.baseCurrency} = ${updated.value} ${updated.currency}`);
 
         return {
             message: 'Taux de change mis à jour avec succès',
@@ -244,6 +326,7 @@ export class ExchangeRateService {
 
         rate.deleted = true;
         await this.exchangeRateRepo.save(rate);
+        this.invalidateGraph();
 
         this.logger.log(`🗑️ Taux de change supprimé: ${rate.currency}`);
 
@@ -268,6 +351,7 @@ export class ExchangeRateService {
         }
 
         await this.exchangeRateRepo.remove(rate);
+        this.invalidateGraph();
 
         this.logger.log(`🗑️ Taux de change supprimé définitivement: ${rate.currency}`);
 
@@ -526,11 +610,25 @@ export class ExchangeRateService {
             let finalCurrencies: { currency: string; value: number; status: boolean }[] = [];
 
             if (allExchangeRates.length > 0) {
-                finalCurrencies = allExchangeRates.map(rate => ({
-                    currency: rate.currency,
-                    value: Number(rate.value),
-                    status: rate.status
-                }));
+                // ✅ Une entrée par devise, valeur = unités pour 1 USD (calculée via les paires, quelle que soit la référence)
+                const graph = await this.getGraph();
+                const seen = new Set<string>();
+                const list = [...allExchangeRates.map(r => normCurrency(r.currency)), ...graph.currencies()];
+                for (const cur of list) {
+                    if (!cur || seen.has(cur)) continue;
+                    seen.add(cur);
+                    const perUsd = graph.perUsd(cur);
+                    if (perUsd === null) continue;
+                    finalCurrencies.push({
+                        currency: cur,
+                        value: Number(perUsd.toFixed(6)),
+                        status: graph.has(cur) || cur === 'USD',
+                    });
+                }
+                if (!finalCurrencies.some(c => c.currency === 'USD')) {
+                    finalCurrencies.unshift({ currency: 'USD', value: 1, status: true });
+                }
+                finalCurrencies.sort((a, b) => a.currency.localeCompare(b.currency));
             } else {
                 finalCurrencies = [{ currency: 'USD', value: 1, status: true }];
             }
