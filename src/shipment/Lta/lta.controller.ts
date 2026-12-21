@@ -73,6 +73,7 @@ export class LtaController {
     @Query('type') type?: string,
     @Query('status') status?: string,
     @Query('companyId') companyId?: string,
+    @Query('invoiceStatus') invoiceStatus?: string, // ✅ TO_SEND | SENT | statut exact
   ): Promise<any> {
     const lang = this.extractLanguage(req);
     // ✅ Le super admin n'a pas besoin d'entreprise active : il voit toutes les LTA
@@ -99,6 +100,7 @@ export class LtaController {
       status,
       lang,
       companyId,
+      invoiceStatus,
     );
   }
 

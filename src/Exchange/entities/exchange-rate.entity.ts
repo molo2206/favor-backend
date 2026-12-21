@@ -21,7 +21,7 @@ export class ExchangeRateEntity {
   @Column({ type: 'varchar', length: 10 })
   currency: string; // Devise (ex: USD, EUR, CDF)
 
-  @Column({ type: 'decimal', precision: 18, scale: 6 })
+  @Column({ type: 'decimal', precision: 24, scale: 12 }) // ✅ 12 décimales : petits taux précis (1 CDF = 0.000416666667 USD)
   value: number; // Taux : 1 baseCurrency = value currency
 
   @Column({ type: 'boolean', default: false })

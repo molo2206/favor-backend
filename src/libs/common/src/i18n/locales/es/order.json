@@ -40,6 +40,7 @@
   "order_delivered": "Pedido entregado",
   "order_rejected": "Pedido cancelado",
   "order.order_request_aborted": "Solicitud cancelada por el cliente",
+  "order.payment_pending_auto_order": "Pago pendiente de confirmación. En cuanto su operador lo confirme, su pedido se creará automáticamente: no se le cobrará dos veces.",
   "order.profile_incomplete": "Por favor, complete su perfil antes de crear un pedido (falta correo electrónico o teléfono).",
   "order.wholesale_min_quantity_required": "El producto \"{{productName}}\" debe tener una cantidad mínima definida para la compra al por mayor.",
   "order.wholesale_min_quantity_error": "Para comprar al por mayor, la cantidad mínima para el producto \"{{productName}}\" es de {{minQuantity}} unidades.",

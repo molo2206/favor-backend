@@ -107,6 +107,20 @@ export class Shipment {
   @Column({ type: 'timestamp', nullable: true })
   collectedAt?: Date;
 
+  /**
+   * ✅ Suivi de l'envoi de la facture au client
+   *  PENDING | SENT_WHATSAPP | SENT_MANUAL | NOT_SENT | FAILED
+   */
+  @Column({ type: 'varchar', length: 20, default: 'PENDING' })
+  invoiceSendStatus: string;
+
+  @Column({ type: 'datetime', nullable: true })
+  invoiceSentAt?: Date | null;
+
+  /** Raison du non-envoi, erreur, ou qui l'a envoyée à la main */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  invoiceSendNote?: string | null;
+
   @Column({
     type: 'varchar',
     length: 36,

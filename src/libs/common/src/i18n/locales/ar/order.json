@@ -40,6 +40,7 @@
   "order_delivered": "تم تسليم الطلب",
   "order_rejected": "تم إلغاء الطلب",
   "order.order_request_aborted": "تم إلغاء الطلب من قبل العميل",
+  "order.payment_pending_auto_order": "الدفع في انتظار التأكيد. بمجرد أن يؤكده المشغل، سيتم إنشاء طلبك تلقائيًا: لن يتم خصم المبلغ مرتين.",
   "order.profile_incomplete": "يرجى إكمال ملفك الشخصي قبل إنشاء طلب (البريد الإلكتروني أو الهاتف مفقود).",
   "order.wholesale_min_quantity_required": "يجب أن يكون للمنتج \"{{productName}}\" كمية دنيا محددة للشراء بالجملة.",
   "order.wholesale_min_quantity_error": "للشراء بالجملة، الكمية الدنيا للمنتج \"{{productName}}\" هي {{minQuantity}} وحدة.",

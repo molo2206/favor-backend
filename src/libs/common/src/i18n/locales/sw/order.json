@@ -40,6 +40,7 @@
   "order_delivered": "Agizo limewasilishwa",
   "order_rejected": "Agizo limekataliwa",
   "order.order_request_aborted": "Ombi limeghairiwa na mteja",
+  "order.payment_pending_auto_order": "Malipo yanasubiri uthibitisho. Mara tu mtoa huduma wako atakapoyathibitisha, oda yako itaundwa kiotomatiki: hutatozwa mara mbili.",
   "order.profile_incomplete": "Tafadhali kamilisha wasifu wako kabla ya kuunda agizo (barua pepe au simu haipo).",
   "order.wholesale_min_quantity_required": "Bidhaa \"{{productName}}\" lazima iwe na kiwango cha chini cha idadi iliyonunuliwa kwa jumla.",
   "order.wholesale_min_quantity_error": "Ili kununua kwa jumla, kiwango cha chini cha bidhaa \"{{productName}}\" ni {{minQuantity}}.",

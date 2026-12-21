@@ -62,7 +62,10 @@ import { SmsQuotaService } from 'src/users/utility/sms/sms-quota.service';
 import { SmsCategory } from 'src/users/utility/sms/entity/sms-recharge.entity';
 import { formatShipmentAmount, resolveShipmentCurrency } from './shipment-currency';
 import { WhatsAppService } from 'src/notification/whatsapp/whatsapp.service';
+import { resolveInvoiceStatusFilter, withInvoiceInfo } from './invoice-link.util';
 import { WhatsAppTemplateService } from 'src/notification/whatsapp/whatsapp-template.service';
+import { PaymentAttemptType } from 'src/pawapay/entity/payment-attempt.entity';
+import { PawapayService as PawapayServiceStatic } from 'src/pawapay/pawapay.service';
 
 @Injectable()
 export class ShipmentService {
@@ -637,19 +640,30 @@ export class ShipmentService {
    *    Valeurs possibles : nom, colis, lien, code (= id du shipment en base64), statut.
    */
   private async sendShipmentCreatedWhatsApp(shipment: Shipment, owner: UserEntity): Promise<boolean> {
+    // ✅ Chaque issue est enregistrée sur le shipment (invoiceSendStatus / invoiceSentAt / invoiceSendNote)
+    const notSent = async (note: string) => {
+      await this.setInvoiceSendStatus(shipment.id, 'NOT_SENT', note);
+      return false;
+    };
     try {
-      if (!this.whatsappService.isEnabled() || !owner?.id || !owner?.phone) return false;
+      if (!this.whatsappService.isEnabled()) return await notSent('WhatsApp désactivé côté serveur');
+      if (!owner?.id) return await notSent('Client introuvable');
+      if (!owner?.phone) return await notSent('Client sans numéro de téléphone');
 
       const link = this.buildShipmentInvoiceLink(shipment.id);
-      if (!link) return false; // SHIPMENT_TRACKING_URL absent du .env
-      if (!(await this.userHasEverHadSession(owner.id))) return false; // n'utilise pas encore l'appli
+      if (!link) return await notSent('Lien de facture non configuré (SHIPMENT_TRACKING_URL)');
+      if (!(await this.userHasEverHadSession(owner.id))) {
+        return await notSent("Client sans session : n'utilise pas encore l'application");
+      }
 
       // Réglage utilisateur : WhatsApp désactivé → pas d'envoi
       const rows = await this.dataSource.query('SELECT whatsappEnabled FROM users WHERE id = ? LIMIT 1', [owner.id]);
-      if (Array.isArray(rows) && rows[0] && Number(rows[0].whatsappEnabled) === 0) return false;
+      if (Array.isArray(rows) && rows[0] && Number(rows[0].whatsappEnabled) === 0) {
+        return await notSent('Le client a désactivé WhatsApp');
+      }
 
       const cfg = this.whatsappTemplates.getConfig('SHIPMENT_CREATED');
-      if (cfg && !cfg.enabled) return false; // désactivé par l'admin
+      if (cfg && !cfg.enabled) return await notSent('Modèle WhatsApp SHIPMENT_CREATED désactivé par l\'admin');
       const templateName = cfg?.templateName || process.env.WHATSAPP_SHIPMENT_CREATED_TEMPLATE || 'shipment_created';
       const langCode = cfg?.languageCode || process.env.WHATSAPP_SHIPMENT_CREATED_LANG || 'fr';
 
@@ -683,11 +697,85 @@ export class ShipmentService {
         });
       }
 
-      return await this.whatsappService.sendTemplate(owner.phone, templateName, langCode, components);
-    } catch (err) {
+      const ok = await this.whatsappService.sendTemplate(owner.phone, templateName, langCode, components);
+      if (ok) {
+        await this.setInvoiceSendStatus(shipment.id, 'SENT_WHATSAPP', `WhatsApp envoyé au ${clean(owner.phone)}`);
+      } else {
+        await this.setInvoiceSendStatus(shipment.id, 'FAILED', `Meta a refusé le message « ${templateName} » (voir les logs)`);
+      }
+      return ok;
+    } catch (err: any) {
       console.error('[Shipment] WhatsApp shipment_created non envoyé :', err);
+      await this.setInvoiceSendStatus(shipment.id, 'FAILED', String(err?.message || err).slice(0, 250));
       return false;
     }
+  }
+
+  /** ✅ Met à jour le suivi d'envoi de la facture (sans jamais bloquer le flux principal) */
+  private async setInvoiceSendStatus(shipmentId: string, status: string, note?: string | null) {
+    try {
+      const sent = status === 'SENT_WHATSAPP' || status === 'SENT_MANUAL';
+      await this.dataSource.query(
+        'UPDATE shipments SET invoiceSendStatus = ?, invoiceSentAt = ?, invoiceSendNote = ? WHERE id = ?',
+        [status, sent ? new Date() : null, note ? String(note).slice(0, 255) : null, shipmentId],
+      );
+    } catch (err) {
+      console.error('[Shipment] Suivi facture non enregistré :', err);
+    }
+  }
+
+  // ============================================================
+  // 🧾 FACTURES : liste « à envoyer », marquage manuel, relance WhatsApp
+  // ============================================================
+
+  /** Contrôle d'accès : super admin = tout ; sinon le shipment doit concerner l'entreprise active */
+  private async assertInvoiceAccess(currentUser: UserEntity, shipmentId: string) {
+    const isSuperAdmin = ['SUPER ADMIN', 'SUPER_ADMIN'].includes(String(currentUser.role).toUpperCase());
+    const rows = await this.dataSource.query(
+      'SELECT id, trackingNumber, userId, status, pickupCompanyId, shippingCompanyId, deliveryCompanyId FROM shipments WHERE id = ? LIMIT 1',
+      [shipmentId],
+    );
+    const s = rows?.[0];
+    if (!s) throw new NotFoundException('Shipment introuvable');
+    if (!isSuperAdmin) {
+      const cid = currentUser.activeCompanyId;
+      if (!cid || ![s.pickupCompanyId, s.shippingCompanyId, s.deliveryCompanyId].includes(cid)) {
+        throw new ForbiddenException("Ce shipment ne concerne pas votre entreprise");
+      }
+    }
+    return s;
+  }
+
+  /** L'agent indique que la facture a été envoyée à la main */
+  async markInvoiceSentManually(currentUser: UserEntity, shipmentId: string, note?: string) {
+    await this.assertInvoiceAccess(currentUser, shipmentId);
+    const who = String(currentUser.fullName || currentUser.phone || currentUser.id).trim();
+    const text = `Envoyée à la main par ${who}${note ? ` : ${String(note).trim()}` : ''}`;
+    await this.setInvoiceSendStatus(shipmentId, 'SENT_MANUAL', text);
+    return { message: 'Facture marquée comme envoyée', data: { id: shipmentId, invoiceSendStatus: 'SENT_MANUAL', invoiceSendNote: text.slice(0, 255) } };
+  }
+
+  /** Relance le WhatsApp automatique (ex. le client vient de créer son compte) */
+  async resendInvoiceWhatsApp(currentUser: UserEntity, shipmentId: string) {
+    const s = await this.assertInvoiceAccess(currentUser, shipmentId);
+    if (!s.userId) {
+      await this.setInvoiceSendStatus(shipmentId, 'NOT_SENT', 'Client introuvable');
+      throw new BadRequestException("Ce shipment n'a pas de client associé");
+    }
+    const users = await this.dataSource.query('SELECT id, fullName, phone FROM users WHERE id = ? LIMIT 1', [s.userId]);
+    const owner = users?.[0];
+    const ok = await this.sendShipmentCreatedWhatsApp(
+      { id: s.id, trackingNumber: s.trackingNumber, status: s.status } as Shipment,
+      owner as UserEntity,
+    );
+    const after = await this.dataSource.query(
+      'SELECT invoiceSendStatus, invoiceSentAt, invoiceSendNote FROM shipments WHERE id = ? LIMIT 1',
+      [shipmentId],
+    );
+    return {
+      message: ok ? 'Facture envoyée par WhatsApp' : "La facture n'a pas pu être envoyée par WhatsApp",
+      data: { id: shipmentId, ...(after?.[0] ?? {}) },
+    };
   }
 
   private generateOperationReference(): string {
@@ -1025,11 +1113,12 @@ export class ShipmentService {
     }
 
     // ✅ Ramassage tarifé (même logique que les colis) : prix selon le poids + paiement
+    let pickupAttemptId: string | null = null; // trace du paiement Mobile Money (payment_attempts)
     if (pickupEnabled) {
       await this.resolveShipmentPickup(createShipmentDto, weight, shipment, lang);
       // ✅ Paiement EN LIGNE (FPAY / Mobile Money) : débité AVANT la création.
       //    Si le paiement échoue → on NE crée PAS le shipment (comme les commandes).
-      await this.chargePickupOnlineOrFail(shipment, createShipmentDto, currentUser);
+      pickupAttemptId = await this.chargePickupOnlineOrFail(shipment, createShipmentDto, currentUser);
     }
 
     // ✅ Image du colis (ramassage) : upload et rattachement si un fichier est fourni
@@ -1043,6 +1132,8 @@ export class ShipmentService {
     }
 
     const savedShipment = await this.shipmentRepo.save(shipment);
+    // ✅ Paiement du ramassage relié au colis créé
+    if (pickupAttemptId) await this.pawapayService.markAttemptUsed(pickupAttemptId, savedShipment.id).catch(() => undefined);
 
     // 🌍 Capture géographique (Phase 3) : pays d'origine du colis (best-effort, ne bloque jamais)
     if (currentUser?.id && savedShipment.pickupCountryId) {
@@ -1196,9 +1287,9 @@ export class ShipmentService {
     shipment: Shipment,
     dto: CreateShipmentDto,
     currentUser: UserEntity,
-  ): Promise<void> {
+  ): Promise<string | null> {
     const method = dto.pickupPaymentMethod;
-    if (method !== PaymentMethod.FPAY && method !== PaymentMethod.MOBILE_MONEY) return;
+    if (method !== PaymentMethod.FPAY && method !== PaymentMethod.MOBILE_MONEY) return null;
 
     const amount = shipment.pickupPrice != null ? Number(shipment.pickupPrice) : 0;
     if (!amount || amount <= 0) {
@@ -1230,20 +1321,40 @@ export class ShipmentService {
       shipment.pickupPaymentReference = resp?.data?.transaction?.reference ?? null;
       shipment.pickupPaymentStatus = ShipmentPickupPaymentStatus.PAID;
       shipment.pickupPaidAt = new Date();
-      return;
+      return null;
     }
 
     // MOBILE_MONEY
     if (!dto.pickupProvider || !dto.pickupPhone) {
       throw new BadRequestException('Opérateur (provider) et numéro (phone) Mobile Money requis pour payer le ramassage.');
     }
-    const result: any = await this.pawapayService.createDepositSimple({
-      amount: String(amount),
-      currency,
-      provider: dto.pickupProvider,
-      phone: dto.pickupPhone,
-    });
+    // 🛡️ Anti double débit : le colis n'existe pas encore → empreinte (utilisateur + montant + téléphone + ramassage)
+    const result: any = await this.pawapayService.createDepositSimple(
+      {
+        amount: String(amount),
+        currency,
+        provider: dto.pickupProvider,
+        phone: dto.pickupPhone,
+      },
+      undefined,
+      {
+        type: PaymentAttemptType.SHIPMENT_PICKUP,
+        referenceLabel: (shipment as any).trackingNumber ?? null,
+        userId: currentUser?.id ?? null,
+        guard: true,
+        fingerprint: PawapayServiceStatic.fingerprintOf([
+          currentUser?.id,
+          'SHIPMENT_PICKUP',
+          Number(amount).toFixed(2),
+          currency,
+          dto.pickupPhone,
+          dto.pickupProvider,
+          JSON.stringify((dto as any).pickupAddress ?? (dto as any).pickupAddressId ?? ''),
+        ]),
+      },
+    );
     shipment.pickupPaymentReference = result?.deposit?.depositId ?? null;
+    const attemptId: string | null = result?.attemptId ?? null;
 
     // ✅ MÊME LOGIQUE QUE LES COMMANDES : on ne bloque que sur un échec DÉFINITIF.
     //    Tant que le client n'a pas saisi son PIN, l'opérateur renvoie un statut
@@ -1271,6 +1382,7 @@ export class ShipmentService {
           "Paiement Mobile Money du ramassage échoué : le colis n'a pas été créé.",
       );
     }
+    return attemptId;
   }
 
   /**
@@ -1342,17 +1454,29 @@ export class ShipmentService {
         throw new BadRequestException('Opérateur (provider) et numéro (phone) requis pour Mobile Money.');
       }
       // Dépôt Mobile Money via Pawapay (synchronisé par polling)
-      const result: any = await this.pawapayService.createDepositSimple({
-        amount: String(amount),
-        currency,
-        provider: dto.provider,
-        phone: dto.phone,
-      });
+      // 🛡️ Relié au colis + anti double débit (le complément de poids a son propre type)
+      const result: any = await this.pawapayService.createDepositSimple(
+        {
+          amount: String(amount),
+          currency,
+          provider: dto.provider,
+          phone: dto.phone,
+        },
+        undefined,
+        {
+          type: isSurchargePayment ? 'SHIPMENT_PICKUP_SURCHARGE' : PaymentAttemptType.SHIPMENT_PICKUP,
+          referenceId: shipment.id,
+          referenceLabel: (shipment as any).trackingNumber ?? shipment.id,
+          userId: currentUser?.id ?? null,
+          guard: true,
+        },
+      );
       if (!result?.success) {
         throw new BadRequestException(
           result?.message || "Le paiement Mobile Money du ramassage a échoué.",
         );
       }
+      await this.pawapayService.markAttemptUsed(result?.attemptId, shipment.id).catch(() => undefined);
       reference = result?.deposit?.depositId ?? reference ?? null;
     }
     // CASH / BANK / MANUAL : encaissement enregistré (pas de passerelle)
@@ -2969,6 +3093,7 @@ export class ShipmentService {
     status?: string,
     lang: string = 'fr',
     filterCompanyId?: string,
+    invoiceStatus?: string, // ✅ TO_SEND | SENT | PENDING | NOT_SENT | FAILED | SENT_WHATSAPP | SENT_MANUAL
   ): Promise<any> {
     const skip = (page - 1) * limit;
     // ✅ Super admin : voit les shipments de TOUTES les entreprises
@@ -3036,6 +3161,11 @@ export class ShipmentService {
           break;
       }
     }
+    // ✅ Filtre facture : à envoyer / envoyée / statut exact
+    const invoiceStatuses = resolveInvoiceStatusFilter(invoiceStatus);
+    if (invoiceStatuses) {
+      queryBuilder.andWhere('shipment.invoiceSendStatus IN (:...invoiceStatuses)', { invoiceStatuses });
+    }
     if (search && search.trim() !== '') {
       queryBuilder.andWhere(
         `(shipment.trackingNumber LIKE :search OR
@@ -3098,6 +3228,8 @@ export class ShipmentService {
       : [];
     const byId = new Map(loaded.map((sh) => [sh.id, sh]));
     const shipments = pageIds.map((id) => byId.get(id)).filter((sh): sh is Shipment => !!sh);
+    // ✅ invoiceSent (true/false) + invoiceLink sur chaque shipment
+    shipments.forEach((sh) => withInvoiceInfo(sh as any));
 
     let filterMessage = '';
     if (type) filterMessage += ` type: ${type}`;
@@ -3389,7 +3521,15 @@ export class ShipmentService {
       const pawapayData = { amount: amountStr, currency: currency || shipment.currency || 'USD', provider, phone: phon };
 
       try {
-        const pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData);
+        // 🛡️ Paiement relié au colis + anti double débit
+        const pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData, undefined, {
+          type: PaymentAttemptType.SHIPMENT,
+          referenceId: shipment.id,
+          referenceLabel: (shipment as any).trackingNumber ?? shipment.id,
+          userId: user?.id ?? null,
+          guard: true,
+          lang,
+        });
         console.log('[Shipment] Réponse Pawapay :', JSON.stringify(pawapayResponse, null, 2));
 
         const depositStatus = pawapayResponse.finalStatus?.data?.status;
@@ -3399,6 +3539,7 @@ export class ShipmentService {
 
         if (depositStatus === 'COMPLETED') {
           console.log('[Shipment] ✅ Paiement confirmé : COMPLETED');
+          await this.pawapayService.markAttemptUsed(pawapayResponse?.attemptId, shipment.id).catch(() => undefined);
         } else if (depositStatus === 'REJECTED') {
           console.log('[Shipment] âŒ Paiement rejeté');
           if (failureReason?.failureMessage) {

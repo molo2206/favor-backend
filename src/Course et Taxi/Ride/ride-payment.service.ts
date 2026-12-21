@@ -319,12 +319,17 @@ export class RidePaymentService {
 
     let res: any;
     try {
-      res = await this.pawapay.createDepositSimple({
-        amount: String(ride.totalToPay),
-        currency: ride.currency || 'USD',
-        provider,
-        phone,
-      });
+      res = await this.pawapay.createDepositSimple(
+        {
+          amount: String(ride.totalToPay),
+          currency: ride.currency || 'USD',
+          provider,
+          phone,
+        },
+        undefined,
+        // ✅ Paiement relié à la course (trace payment_attempts) ; le rattrapage 24 h de la course reste inchangé
+        { type: 'RIDE', referenceId: ride.id, referenceLabel: ride.id, userId: user?.id ?? null, guard: false, lang },
+      );
     } catch (e: any) {
       const msg = e?.response?.data?.failureReason?.failureMessage || e?.message || this.t('ride.payment.failed', lang);
       await this.markFailed(ride, String(msg), user.id, lang);

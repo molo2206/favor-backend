@@ -196,6 +196,7 @@ export class ShipmentController {
     @Query('type') type?: string,
     @Query('status') status?: string,
     @Query('companyId') companyId?: string,
+    @Query('invoiceStatus') invoiceStatus?: string, // ✅ TO_SEND | SENT | statut exact
   ) {
     const lang = this.extractLanguage(req);
     const pageNumber = page ? parseInt(page, 10) : 1;
@@ -211,7 +212,30 @@ export class ShipmentController {
       status,
       lang,
       companyId,
+      invoiceStatus,
     );
+  }
+
+  // ============================================================
+  // 🧾 FACTURES : suivi de l'envoi au client
+  // ============================================================
+
+  /** Marquer la facture comme envoyée à la main */
+  @Patch(':id/invoice-sent')
+  @UseGuards(AuthentificationGuard)
+  async markInvoiceSent(
+    @Param('id') id: string,
+    @CurrentUser() user: UserEntity,
+    @Body('note') note?: string,
+  ) {
+    return this.shipmentService.markInvoiceSentManually(user, id, note);
+  }
+
+  /** Relancer l'envoi automatique de la facture par WhatsApp */
+  @Post(':id/invoice/resend')
+  @UseGuards(AuthentificationGuard)
+  async resendInvoice(@Param('id') id: string, @CurrentUser() user: UserEntity) {
+    return this.shipmentService.resendInvoiceWhatsApp(user, id);
   }
 
   @Get('all/without-lta')

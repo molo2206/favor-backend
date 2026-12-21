@@ -9,7 +9,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { AdsServingService } from 'src/ads/services/ads-serving.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DeepPartial, EntityManager, Repository } from 'typeorm';
 import { Product } from './entities/product.entity';
@@ -80,6 +82,8 @@ const SEARCH_CACHE_MAX = 200;           // recherches gardées en mémoire au ma
 @Injectable()
 export class ProductService {
   constructor(
+    // ✅ Favor Ads : produits / boutiques sponsorisés dans la recherche (facultatif)
+    @Optional() private readonly adsServing: AdsServingService,
     @InjectRepository(Product)
     private productRepo: Repository<Product>,
     @InjectRepository(CompanyEntity)
@@ -4365,6 +4369,35 @@ export class ProductService {
     // ✅ GROUPEMENT DES RÉSULTATS
     // ============================================================
 
+    // ============================================================
+    // ✅ FAVOR ADS : sponsorisés choisis parmi les résultats qui correspondent déjà à la recherche
+    //    (page 1 seulement, au plus 2 produits et 1 boutique, marqués sponsored: true + adCampaignId)
+    // ============================================================
+    let sponsoredProducts: any[] = [];
+    let sponsoredCompanies: any[] = [];
+    if (pageNum === 1 && this.adsServing) {
+      try {
+        const adCtx = { cityId: cityId || null, countryId: countryId || null, words };
+        const sp = await this.adsServing.pickSponsoredProducts(
+          rankedProducts.filter((p) => p.listingType === ListingType.PRODUCT),
+          adCtx,
+        );
+        if (sp.length) {
+          const extra = sp.map((x) => x.item).filter((p) => !products.includes(p));
+          if (extra.length) await this.loadSearchProductDetails(extra);
+          sponsoredProducts = sp.map((x) => ({ ...x.item, sponsored: true, adCampaignId: x.campaignId }));
+        }
+        const sc = await this.adsServing.pickSponsoredCompanies(rankedCompanies, adCtx);
+        if (sc.length) {
+          const extraC = sc.map((x) => x.item).filter((c) => !companies.includes(c));
+          if (extraC.length) await this.loadSearchCompanyDetails(extraC);
+          sponsoredCompanies = sc.map((x) => ({ ...x.item, sponsored: true, adCampaignId: x.campaignId }));
+        }
+      } catch (e: any) {
+        this.logger.warn(`Publicités ignorées dans la recherche : ${e?.message}`);
+      }
+    }
+
     const groupedResults: Record<string, any> = {
       [CompanyType.RESTAURANT]: [],
       [CompanyType.GROCERY]: [],
@@ -4374,6 +4407,8 @@ export class ProductService {
       PRODUCT: [],
       SERVICE_LIST: [],
       HOTEL_LIST: [],
+      SPONSORED_PRODUCTS: sponsoredProducts, // ✅ Favor Ads
+      SPONSORED_COMPANIES: sponsoredCompanies, // ✅ Favor Ads
     };
 
     for (const company of companies) {
@@ -4429,6 +4464,7 @@ export class ProductService {
         companies: companies.length,
         products: products.length,
         classifieds: classifiedsCount, // ✅ dont annonces (incluses dans products)
+        sponsored: sponsoredProducts.length + sponsoredCompanies.length, // ✅ Favor Ads
         services: services.length,
         page: pageNum,
         limit: productLimit,

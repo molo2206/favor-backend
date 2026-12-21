@@ -1,4 +1,7 @@
-import { Controller, Get, Post, Body, Query, Param, Patch, Req } from '@nestjs/common';
+import { Controller, Get, Post, Body, Query, Param, Patch, Req, UseGuards, ForbiddenException, HttpCode } from '@nestjs/common';
+import { AuthentificationGuard } from 'src/users/utility/guards/authentification.guard';
+import { CurrentUser } from 'src/users/utility/decorators/current-user-decorator';
+import { UserEntity } from 'src/users/entities/user.entity';
 import { OperationType, PawapayService } from './pawapay.service';
 import { CreateNetworkDto } from './dto/create-network.dto';
 import { UpdateNetworkDto } from './dto/update-network.dto';
@@ -59,6 +62,56 @@ export class PawapayController {
       req.connection?.remoteAddress ||
       '';
     return this.pawapayService.createDepositSimple({ ...data, ip: clientIp });
+  }
+
+  // ============================================================
+  // 📥 CALLBACK PAWAPAY (public : PawaPay prévient le serveur d'un changement de statut)
+  //    URL à enregistrer dans le tableau de bord PawaPay :
+  //    https://api-prod.favorhelp.com/api/v1/pawapay/callback/deposits
+  //    Le statut est toujours revérifié auprès de PawaPay (on ne se fie pas au corps reçu).
+  // ============================================================
+  @Post('callback/deposits')
+  @HttpCode(200)
+  async depositCallback(@Body() body: any) {
+    return this.pawapayService.handleDepositCallback(body);
+  }
+
+  // ============================================================
+  // 🛡️ ADMIN : paiements à examiner (doublons, paiements reçus sans commande…)
+  // ============================================================
+  private assertAdmin(user: UserEntity) {
+    const role = String((user as any)?.role || '').toUpperCase().replace(/\s+/g, '_');
+    if (!['SUPER_ADMIN', 'ADMIN'].includes(role)) {
+      throw new ForbiddenException('Accès réservé aux administrateurs');
+    }
+  }
+
+  @Get('attempts/review')
+  @UseGuards(AuthentificationGuard)
+  async attemptsToReview(@CurrentUser() user: UserEntity) {
+    this.assertAdmin(user);
+    const data = await this.pawapayService.listAttemptsToReview();
+    return { message: 'Paiements à examiner', total: data.length, data };
+  }
+
+  @Get('attempts/by-reference/:reference')
+  @UseGuards(AuthentificationGuard)
+  async attemptsByReference(@CurrentUser() user: UserEntity, @Param('reference') reference: string) {
+    this.assertAdmin(user);
+    const data = await this.pawapayService.listAttemptsByReference(reference);
+    return { message: 'Paiements de la référence', total: data.length, data };
+  }
+
+  @Patch('attempts/:id/resolve')
+  @UseGuards(AuthentificationGuard)
+  async resolveAttempt(
+    @CurrentUser() user: UserEntity,
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+  ) {
+    this.assertAdmin(user);
+    const data = await this.pawapayService.resolveAttempt(id, user.id, body?.note);
+    return { message: 'Paiement marqué comme traité', data };
   }
 
   @Get('deposit-status/:depositId')

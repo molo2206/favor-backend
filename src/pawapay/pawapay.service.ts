@@ -1,4 +1,8 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { createHash } from 'crypto';
+import { In, IsNull, LessThan, MoreThan } from 'typeorm';
+import { PaymentAttemptEntity, PaymentAttemptType } from './entity/payment-attempt.entity';
 import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { lastValueFrom } from 'rxjs';
@@ -14,6 +18,32 @@ import { CreateCountryDto } from './dto/create-country.dto';
 import { firstValueFrom } from 'rxjs';
 
 export type OperationType = 'DEPOSIT' | 'REFUND' | 'PAYOUT';
+
+/** ✅ Contexte d'un paiement : relie le dépôt PawaPay à sa vraie référence et active l'anti double débit */
+export type DepositContext = {
+  type: PaymentAttemptType | string;
+  referenceId?: string | null; // id de l'objet payé (si déjà existant)
+  referenceLabel?: string | null; // n° de facture / suivi envoyé à PawaPay
+  userId?: string | null;
+  /** true : refuser un nouveau débit si un paiement est déjà réussi / en cours pour la même référence */
+  guard?: boolean;
+  /** Empreinte de la demande (création de commande : la commande n'existe pas encore) */
+  fingerprint?: string | null;
+  /** Demande à rejouer à la confirmation (création de commande) */
+  payload?: any;
+  lang?: string | null;
+};
+
+/** Traitement à exécuter quand un paiement est CONFIRMÉ (ex. créer la commande) */
+export type DepositCompletionHandler = (attempt: PaymentAttemptEntity) => Promise<{ orderId?: string | null } | void>;
+
+const PAWAPAY_FINAL = ['COMPLETED', 'FAILED', 'CANCELED', 'EXPIRED', 'REJECTED'];
+/** Paiement encore « en cours » (pas de nouveau débit tant qu'il n'est pas terminé) */
+const ATTEMPT_OPEN = ['INITIATED', 'ACCEPTED', 'SUBMITTED', 'PENDING', 'PROCESSING', 'WAITING', 'TIMEOUT', 'UNKNOWN', 'ENQUEUED'];
+/** Fenêtre de protection contre le double débit */
+const GUARD_WINDOW_MIN = 15;
+/** Durée de suivi d'un paiement non confirmé */
+const RECONCILE_MAX_HOURS = 24;
 type BulkPayoutResult =
   | {
     payoutId: string;
@@ -28,7 +58,9 @@ type BulkPayoutResult =
 export class PawapayService {
   private readonly baseUrl: string;
   private readonly token: string;
-
+  private readonly logger = new Logger('PawapayService');
+  private readonly completionHandlers = new Map<string, DepositCompletionHandler>();
+  private reconciling = false;
   constructor(
     private readonly httpService: HttpService,
     private readonly configService: ConfigService,
@@ -36,6 +68,8 @@ export class PawapayService {
     private readonly countryRepo: Repository<CountryProvider>,
     @InjectRepository(NetworkProvider)
     private readonly networkRepo: Repository<NetworkProvider>,
+    @InjectRepository(PaymentAttemptEntity)
+    private readonly attemptRepo: Repository<PaymentAttemptEntity>,
   ) {
     this.baseUrl = this.configService.getOrThrow<string>('PAWAPAY_BASE_URL');
     this.token = this.configService.getOrThrow<string>('PAWAPAY_TOKEN');
@@ -246,17 +280,45 @@ export class PawapayService {
       countryCode?: string;
     },
     signal?: AbortSignal,
+    ctx?: DepositContext,
   ): Promise<any> {
     // 🌍 RÈGLE : mobile money du pays détecté (IP prioritaire, sinon countryCode). Non bloquant si pays inconnu.
     await this.assertMobileMoneyCountry(data);
 
-    // 1️⃣ Création du dépôt
+    const context: DepositContext = ctx || { type: PaymentAttemptType.DIRECT, guard: false };
+
+    // 🛡️ ANTI DOUBLE DÉBIT : un paiement déjà réussi ou encore en cours pour la même référence ?
+    if (context.guard) {
+      const reused = await this.guardExistingAttempt(data, context);
+      if (reused) return reused;
+    }
+
+    // 1️⃣ Trace du paiement AVANT l'appel PawaPay (rien n'est perdu en cas de coupure)
     const depositId = uuidv4();
-    const clientReferenceId = `INV-${Date.now()}`;
-    const metadata = [
-      { orderId: `ORD-${Date.now()}` },
-      { customerId: 'favorhelp31@gmail.com', isPII: true },
-    ];
+    const label = String(context.referenceLabel || context.referenceId || depositId).slice(0, 100);
+    const attempt = await this.attemptRepo.save(
+      this.attemptRepo.create({
+        gateway: 'PAWAPAY',
+        depositId,
+        referenceType: String(context.type),
+        referenceId: context.referenceId ?? null,
+        referenceLabel: label,
+        fingerprint: context.fingerprint ?? null,
+        userId: context.userId ?? null,
+        amount: Number(data.amount),
+        currency: String(data.currency || '').toUpperCase(),
+        phone: data.phone,
+        provider: data.provider,
+        status: 'INITIATED',
+        payload: context.payload ?? null,
+        lang: context.lang ?? null,
+      }),
+    );
+
+    // ✅ Référence RÉELLE envoyée à PawaPay (retrouvable dans le tableau de bord)
+    const clientReferenceId = `${String(context.type)}-${label}`.slice(0, 100);
+    const metadata: any[] = [{ orderId: label }, { referenceType: String(context.type) }];
+    if (context.userId) metadata.push({ customerId: context.userId, isPII: true });
 
     const body = {
       depositId,
@@ -276,17 +338,44 @@ export class PawapayService {
     };
 
     // ✅ Appel direct à l'API Pawapay
-    const deposit = await lastValueFrom(
-      this.httpService.post(`${this.baseUrl}/v2/deposits`, body, {
-        headers: this.headers,
-        signal,
-      }),
-    ).then((r) => r.data);
+    let deposit: any;
+    try {
+      deposit = await lastValueFrom(
+        this.httpService.post(`${this.baseUrl}/v2/deposits`, body, {
+          headers: this.headers,
+          signal,
+          timeout: 20000, // ⏱️ jamais d'attente infinie
+        }),
+      ).then((r) => r.data);
+    } catch (err: any) {
+      // Réponse claire de PawaPay (4xx) → refus définitif ; sinon (coupure, délai) → statut inconnu, revérifié ensuite
+      const httpStatus = err?.response?.status;
+      const definitive = !!httpStatus && httpStatus >= 400 && httpStatus < 500;
+      await this.attemptRepo.update(attempt.id, {
+        status: definitive ? 'REJECTED' : 'UNKNOWN',
+        failureCode: err?.response?.data?.failureReason?.failureCode || err?.code || null,
+        failureMessage: err?.response?.data?.failureReason?.failureMessage || err?.message || null,
+      });
+      throw err;
+    }
 
-    console.log('[PawaPay] Dépôt créé :', deposit.depositId);
+    console.log('[PawaPay] Dépôt créé :', deposit?.depositId);
+    const initialStatus = String(deposit?.status || 'ACCEPTED').toUpperCase();
+    await this.attemptRepo.update(attempt.id, {
+      status: initialStatus,
+      failureCode: deposit?.failureReason?.failureCode ?? null,
+      failureMessage: deposit?.failureReason?.failureMessage ?? null,
+    });
 
     // ✅ Polling jusqu'au statut final
-    const finalStatus = await this.pollDepositStatus(deposit.depositId, signal);
+    let finalStatus: any;
+    try {
+      finalStatus = await this.pollDepositStatus(deposit?.depositId || depositId, signal);
+    } catch (e) {
+      // Annulation côté client : le paiement reste suivi (UNKNOWN → revérifié automatiquement)
+      await this.attemptRepo.update(attempt.id, { status: 'UNKNOWN' });
+      throw e;
+    }
 
     // ✅ AFFICHER LE STATUT COMPLET
     console.log('[PawaPay] 📊 Statut final complet:', JSON.stringify(finalStatus, null, 2));
@@ -299,6 +388,8 @@ export class PawapayService {
       console.error(`[PawaPay] ❌ Échec: ${failureReason.failureCode} - ${failureReason.failureMessage}`);
     }
 
+    await this.recordStatus(attempt.id, String(status || 'UNKNOWN').toUpperCase(), failureReason);
+
     return {
       deposit,
       finalStatus,
@@ -306,7 +397,296 @@ export class PawapayService {
       failureReason: failureReason || null,
       message: failureReason?.failureMessage || null,
       success: status === 'COMPLETED',
+      attemptId: attempt.id,
     };
+  }
+
+  // ============================================================
+  // 🛡️ PAIEMENTS : TRACE, ANTI DOUBLE DÉBIT, RATTRAPAGE
+  // ============================================================
+
+  /** Empreinte stable d'une demande (création de commande avant que la commande n'existe) */
+  static fingerprintOf(parts: Array<string | number | null | undefined>): string {
+    return createHash('sha256').update(parts.map((p) => String(p ?? '')).join('|')).digest('hex');
+  }
+
+  /** Enregistre un traitement à exécuter quand un paiement de ce type est confirmé */
+  registerCompletionHandler(type: PaymentAttemptType | string, handler: DepositCompletionHandler) {
+    this.completionHandlers.set(String(type), handler);
+  }
+
+  /** Réponse au format de createDepositSimple pour un paiement déjà réussi (aucun nouveau débit) */
+  private completedResult(a: PaymentAttemptEntity) {
+    return {
+      deposit: { depositId: a.depositId, status: 'COMPLETED' },
+      finalStatus: { data: { depositId: a.depositId, status: 'COMPLETED' } },
+      status: 'COMPLETED',
+      failureReason: null,
+      message: null,
+      success: true,
+      reused: true,
+      attemptId: a.id,
+    };
+  }
+
+  /**
+   * Cherche un paiement de la même référence (ou de la même demande) :
+   *  - déjà RÉUSSI et pas encore utilisé → on le réutilise (pas de second débit) ;
+   *  - déjà réussi ET déjà utilisé → refus (la commande / l'objet existe déjà) ;
+   *  - encore EN COURS → revérifié chez PawaPay ; toujours en cours → refus « paiement déjà en cours ».
+   */
+  private async guardExistingAttempt(data: { amount: string; currency: string }, ctx: DepositContext) {
+    const since = new Date(Date.now() - GUARD_WINDOW_MIN * 60000);
+    const where: any[] = [];
+    if (ctx.referenceId) where.push({ referenceType: String(ctx.type), referenceId: ctx.referenceId, createdAt: MoreThan(since) });
+    if (ctx.fingerprint) where.push({ referenceType: String(ctx.type), fingerprint: ctx.fingerprint, createdAt: MoreThan(since) });
+    if (!where.length) return null;
+
+    const list = await this.attemptRepo.find({ where, order: { createdAt: 'DESC' }, take: 10 });
+    for (const a of list) {
+      let st = String(a.status || '').toUpperCase();
+      if (ATTEMPT_OPEN.includes(st)) st = await this.refreshAttempt(a);
+
+      if (st === 'COMPLETED') {
+        // Montant / devise différents : ce n'est pas la même demande
+        if (Number(a.amount).toFixed(2) !== Number(data.amount).toFixed(2) || a.currency !== String(data.currency || '').toUpperCase()) continue;
+        if (a.isDuplicate) continue;
+        if (!a.orderId && !a.claimedAt) return this.completedResult(a);
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'PAYMENT_ALREADY_COMPLETED',
+          message: 'Ce paiement a déjà été effectué et traité. Vérifiez vos commandes avant de payer à nouveau.',
+          depositId: a.depositId,
+          orderId: a.orderId ?? null,
+        });
+      }
+      if (ATTEMPT_OPEN.includes(st)) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: 'PAYMENT_IN_PROGRESS',
+          message: 'Un paiement est déjà en cours : validez-le sur votre téléphone. Vous ne serez pas débité deux fois.',
+          depositId: a.depositId,
+        });
+      }
+      // échec définitif : un nouvel essai est autorisé
+    }
+    return null;
+  }
+
+  /** Met à jour le statut d'une tentative (et marque la confirmation / les doublons) */
+  private async recordStatus(attemptId: string, status: string, failureReason?: any) {
+    const patch: Partial<PaymentAttemptEntity> = {
+      status,
+      lastCheckedAt: new Date(),
+      failureCode: failureReason?.failureCode ?? null,
+      failureMessage: failureReason?.failureMessage ?? null,
+    };
+    if (status === 'COMPLETED') patch.completedAt = new Date();
+    await this.attemptRepo.update(attemptId, patch);
+    if (status === 'COMPLETED') await this.flagDuplicates(attemptId);
+  }
+
+  /** Revérifie une tentative chez PawaPay ; renvoie le statut à jour */
+  private async refreshAttempt(a: PaymentAttemptEntity): Promise<string> {
+    try {
+      const res = await this.checkDepositStatus(a.depositId);
+      const top = String(res?.status || '').toUpperCase();
+      const remote = String(res?.data?.status || '').toUpperCase();
+      // NOT_FOUND : PawaPay n'a jamais reçu le dépôt (coupure avant l'envoi) → échoué
+      const st = top === 'NOT_FOUND' ? 'FAILED' : remote || String(a.status || 'UNKNOWN').toUpperCase();
+      await this.attemptRepo.increment({ id: a.id }, 'checkCount', 1);
+      if (st !== a.status || PAWAPAY_FINAL.includes(st)) {
+        await this.recordStatus(a.id, st, res?.data?.failureReason);
+      } else {
+        await this.attemptRepo.update(a.id, { lastCheckedAt: new Date() });
+      }
+      a.status = st;
+      return st;
+    } catch (e: any) {
+      this.logger.warn(`Vérification du dépôt ${a.depositId} impossible : ${e?.message}`);
+      return String(a.status || 'UNKNOWN').toUpperCase();
+    }
+  }
+
+  /** Second paiement réussi pour une même référence → marqué « en double » et signalé à l'admin */
+  private async flagDuplicates(attemptId: string) {
+    const a = await this.attemptRepo.findOne({ where: { id: attemptId } });
+    if (!a) return;
+    const ref = a.referenceId || a.orderId;
+    if (!ref) return;
+    const others = await this.attemptRepo.find({
+      where: [
+        { referenceType: a.referenceType, referenceId: ref, status: 'COMPLETED' },
+        { referenceType: a.referenceType, orderId: ref, status: 'COMPLETED' },
+      ],
+      order: { completedAt: 'ASC', createdAt: 'ASC' },
+    });
+    const unique = [...new Map(others.map((o) => [o.id, o])).values()].filter(
+      (o) => Number(o.amount).toFixed(2) === Number(a.amount).toFixed(2) && o.currency === a.currency,
+    );
+    if (unique.length < 2) return;
+    // Le premier paiement réussi est le bon ; les suivants sont des doublons
+    for (const dup of unique.slice(1)) {
+      if (dup.isDuplicate) continue;
+      await this.attemptRepo.update(dup.id, {
+        isDuplicate: true,
+        needsReview: true,
+        reviewReason: `Paiement en double pour ${a.referenceType} ${ref} (premier paiement : ${unique[0].depositId}) — à rembourser`,
+      });
+      this.logger.error(`⚠️ PAIEMENT EN DOUBLE : dépôt ${dup.depositId} (${dup.amount} ${dup.currency}) pour ${a.referenceType} ${ref}`);
+    }
+  }
+
+  /**
+   * Paiement confirmé → exécute le traitement de son type UNE SEULE FOIS (ex. créer la commande).
+   * La réservation (claimedAt) garantit qu'un même paiement ne crée jamais deux commandes,
+   * même si la confirmation arrive en même temps par la requête, le callback et la vérification automatique.
+   */
+  async settleCompletedAttempt(attemptId: string): Promise<void> {
+    const a = await this.attemptRepo.findOne({ where: { id: attemptId } });
+    if (!a || a.status !== 'COMPLETED' || a.orderId || a.isDuplicate) return;
+    const handler = this.completionHandlers.get(a.referenceType);
+    if (!handler || !a.payload) return; // pas de création automatique pour ce type
+
+    if (!(await this.claimAttempt(a.id))) return; // déjà pris en charge ailleurs
+
+    try {
+      const out = await handler(a);
+      if (out && out.orderId) {
+        await this.attemptRepo.update(a.id, { orderId: out.orderId, referenceId: a.referenceId || out.orderId });
+      }
+      this.logger.log(`✅ Paiement ${a.depositId} confirmé : ${a.referenceType} créé${out && out.orderId ? ` (${out.orderId})` : ''}`);
+    } catch (e: any) {
+      await this.attemptRepo.update(a.id, {
+        needsReview: true,
+        reviewReason: `Paiement reçu mais ${a.referenceType} non créé : ${String(e?.message || e).slice(0, 200)}`,
+      });
+      this.logger.error(`❌ Paiement ${a.depositId} reçu mais traitement impossible : ${e?.message}`);
+    }
+  }
+
+  /** Marque une tentative comme utilisée par l'objet créé (appelé par le code métier après création) */
+  async markAttemptUsed(attemptId: string | null | undefined, objectId: string) {
+    if (!attemptId || !objectId) return;
+    await this.attemptRepo.update(attemptId, { orderId: objectId, claimedAt: new Date() });
+    await this.flagDuplicates(attemptId);
+  }
+
+  /** Réserve une tentative confirmée pour une création ; false si déjà réservée ailleurs */
+  async claimAttempt(attemptId: string): Promise<boolean> {
+    const r = await this.attemptRepo
+      .createQueryBuilder()
+      .update(PaymentAttemptEntity)
+      .set({ claimedAt: () => 'NOW()' })
+      .where('id = :id AND claimedAt IS NULL AND orderId IS NULL', { id: attemptId })
+      .execute();
+    return !!r.affected;
+  }
+
+  /** Paiement reçu mais création impossible : signalé à l'admin */
+  async flagAttemptForReview(attemptId: string, reason: string) {
+    await this.attemptRepo.update(attemptId, {
+      needsReview: true,
+      reviewReason: `Paiement reçu, création échouée : ${String(reason).slice(0, 200)}`,
+    });
+    this.logger.error(`❌ Paiement reçu (tentative ${attemptId}) mais création échouée : ${reason}`);
+  }
+
+  async getAttempt(attemptId: string) {
+    return this.attemptRepo.findOne({ where: { id: attemptId } });
+  }
+
+  /** 📥 Callback PawaPay : on ne fait pas confiance au corps reçu, on revérifie le statut chez PawaPay */
+  async handleDepositCallback(body: any): Promise<{ ok: boolean }> {
+    const depositId = String(body?.depositId || body?.data?.depositId || '').trim();
+    if (!depositId) return { ok: false };
+    const a = await this.attemptRepo.findOne({ where: { depositId } });
+    if (!a) {
+      this.logger.warn(`Callback PawaPay pour un dépôt inconnu : ${depositId}`);
+      return { ok: true };
+    }
+    const st = await this.refreshAttempt(a);
+    if (st === 'COMPLETED') await this.settleCompletedAttempt(a.id);
+    return { ok: true };
+  }
+
+  /** 🔁 Toutes les 2 minutes : paiements non confirmés des dernières 24 h revérifiés chez PawaPay */
+  @Cron('0 */2 * * * *')
+  async reconcilePendingDeposits() {
+    if (this.reconciling) return;
+    if (String(process.env.PAWAPAY_RECONCILE_ENABLED ?? 'true').toLowerCase() === 'false') return;
+    this.reconciling = true;
+    try {
+      const since = new Date(Date.now() - RECONCILE_MAX_HOURS * 3600000);
+      const olderThan = new Date(Date.now() - 90000); // laisse la requête en cours finir son attente (60 s)
+      const open = await this.attemptRepo.find({
+        where: { status: In(ATTEMPT_OPEN), createdAt: MoreThan(since), updatedAt: LessThan(olderThan) },
+        order: { createdAt: 'ASC' },
+        take: 50,
+      });
+      for (const a of open) {
+        const st = await this.refreshAttempt(a);
+        if (st === 'COMPLETED') await this.settleCompletedAttempt(a.id);
+      }
+
+      // Paiements confirmés sans objet créé (ex. serveur coupé juste après la confirmation)
+      const orphans = await this.attemptRepo.find({
+        where: {
+          status: 'COMPLETED',
+          orderId: IsNull(),
+          claimedAt: IsNull(),
+          isDuplicate: false,
+          createdAt: MoreThan(since),
+          updatedAt: LessThan(olderThan),
+        },
+        take: 50,
+      });
+      for (const a of orphans) {
+        if (this.completionHandlers.has(a.referenceType) && a.payload) {
+          await this.settleCompletedAttempt(a.id);
+        } else if (!a.needsReview && !['RIDE', 'CLASSIFIED', 'DIRECT'].includes(a.referenceType)) {
+          // Courses et annonces ont leur propre rattrapage ; les autres : paiement reçu mais jamais utilisé
+          await this.attemptRepo.update(a.id, {
+            needsReview: true,
+            reviewReason: `Paiement confirmé mais non utilisé (${a.referenceType} ${a.referenceId || a.referenceLabel || ''}) : valider manuellement ou rembourser`,
+          });
+          this.logger.error(`⚠️ Paiement ${a.depositId} confirmé mais non utilisé (${a.referenceType} ${a.referenceId || a.referenceLabel || ''})`);
+        }
+      }
+
+      // Toujours non confirmés après 24 h : abandonnés
+      await this.attemptRepo.update(
+        { status: In(ATTEMPT_OPEN), createdAt: LessThan(since) },
+        { status: 'EXPIRED', failureMessage: 'Non confirmé après 24 h' },
+      );
+    } catch (e: any) {
+      this.logger.error(`Vérification automatique des paiements : ${e?.message}`);
+    } finally {
+      this.reconciling = false;
+    }
+  }
+
+  /** Admin : paiements à examiner (doublons, paiements reçus sans commande…) */
+  async listAttemptsToReview() {
+    return this.attemptRepo.find({ where: { needsReview: true, resolvedAt: IsNull() }, order: { createdAt: 'DESC' }, take: 200 });
+  }
+
+  /** Admin : historique des paiements d'une référence */
+  async listAttemptsByReference(referenceId: string) {
+    return this.attemptRepo.find({
+      where: [{ referenceId }, { orderId: referenceId }, { referenceLabel: referenceId }],
+      order: { createdAt: 'DESC' },
+      take: 50,
+    });
+  }
+
+  /** Admin : marque un cas comme traité (ex. remboursement effectué) */
+  async resolveAttempt(attemptId: string, userId: string, note?: string) {
+    const a = await this.attemptRepo.findOne({ where: { id: attemptId } });
+    if (!a) throw new BadRequestException('Paiement introuvable');
+    const resolvedAt = new Date();
+    await this.attemptRepo.update(attemptId, { resolvedAt, resolvedBy: userId, resolutionNote: note ?? null });
+    return { ...a, resolvedAt, resolvedBy: userId, resolutionNote: note ?? null };
   }
 
   async createPayoutSimple(

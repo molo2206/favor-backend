@@ -194,7 +194,7 @@ export class ExchangeRateService {
                 id: null,
                 baseCurrency: 'USD',
                 currency: cur,
-                value: Number(perUsd.toFixed(6)),
+                value: Number(perUsd.toFixed(12)),
                 status: true,
                 deleted: false,
                 computed: true, // calculé à partir d'autres paires
@@ -621,7 +621,7 @@ export class ExchangeRateService {
                     if (perUsd === null) continue;
                     finalCurrencies.push({
                         currency: cur,
-                        value: Number(perUsd.toFixed(6)),
+                        value: Number(perUsd.toFixed(12)),
                         status: graph.has(cur) || cur === 'USD',
                     });
                 }

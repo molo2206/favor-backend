@@ -48,6 +48,7 @@ import {
 import { TransactionType } from 'src/transaction/enum/transaction.enum';
 import { I18nService } from 'src/libs/common/src';
 import { PermissionHelper } from 'src/users/utility/helpers/permission.helper';
+import { INVOICE_TO_SEND_STATUSES, resolveInvoiceStatusFilter, withInvoiceInfo } from '../invoice-link.util';
 
 export interface ApiResponse<T = any> {
   success: boolean;
@@ -106,11 +107,50 @@ export class LtaService {
     return ['shipper', 'consignee', 'Issued_by'];
   }
 
+  /**
+   * ✅ Filtre facture sur la liste des LTA
+   *  TO_SEND : au moins un colis dont la facture reste à envoyer
+   *  SENT    : des colis, et toutes leurs factures envoyées
+   *  statut exact : au moins un colis avec ce statut
+   */
+  private applyLtaInvoiceFilter(qb: any, invoiceStatus?: string) {
+    const v = String(invoiceStatus || '').trim().toUpperCase();
+    if (!v) return;
+    if (v === 'SENT') {
+      qb.andWhere(
+        `EXISTS (SELECT 1 FROM lta_shipments ls0 WHERE ls0.ltaId = lta.id)
+         AND NOT EXISTS (SELECT 1 FROM lta_shipments ls1 JOIN shipments s1 ON s1.id = ls1.shipmentId
+                          WHERE ls1.ltaId = lta.id AND s1.invoiceSendStatus IN (:...ltaInvToSend))`,
+        { ltaInvToSend: INVOICE_TO_SEND_STATUSES },
+      );
+      return;
+    }
+    const statuses = resolveInvoiceStatusFilter(v);
+    if (!statuses) return;
+    qb.andWhere(
+      `EXISTS (SELECT 1 FROM lta_shipments ls2 JOIN shipments s2 ON s2.id = ls2.shipmentId
+               WHERE ls2.ltaId = lta.id AND s2.invoiceSendStatus IN (:...ltaInvStatuses))`,
+      { ltaInvStatuses: statuses },
+    );
+  }
+
   private transformLtaData(lta: LtaEntity): any {
     const { ltaShipments, ...ltaWithoutLtaShipments } = lta;
+    const list = ltaShipments || [];
+    // ✅ Facture : invoiceSent + invoiceLink sur chaque colis, et résumé par LTA
+    let sent = 0;
+    let toSend = 0;
+    for (const ls of list as any[]) {
+      if (ls?.shipment) {
+        withInvoiceInfo(ls.shipment);
+        if (ls.shipment.invoiceSent) sent++;
+        else toSend++;
+      }
+    }
     return {
       ...ltaWithoutLtaShipments,
-      shipments: ltaShipments || [],
+      shipments: list,
+      invoices: { total: sent + toSend, sent, toSend },
     };
   }
 
@@ -982,6 +1022,7 @@ export class LtaService {
     status?: string,
     lang: string = 'fr',
     filterCompanyId?: string,
+    invoiceStatus?: string, // ✅ TO_SEND : LTA avec au moins une facture à envoyer ; SENT : toutes envoyées
   ): Promise<any> {
     try {
       const skip = (page - 1) * limit;
@@ -1038,6 +1079,7 @@ export class LtaService {
 
       // ✅ Numéro LTA + colis : nom / téléphone du propriétaire, client, PIN, numéro de suivi
       this.applyLtaSearch(countQueryBuilder, search);
+      this.applyLtaInvoiceFilter(countQueryBuilder, invoiceStatus);
 
       const total = await countQueryBuilder.getCount();
 
@@ -1072,6 +1114,7 @@ export class LtaService {
 
       // ✅ Même recherche que le total (avant : seulement le numéro LTA → total et liste différents)
       this.applyLtaSearch(idsQueryBuilder, search);
+      this.applyLtaInvoiceFilter(idsQueryBuilder, invoiceStatus);
 
       const idsResult = await idsQueryBuilder
         .orderBy('lta.createdAt', 'DESC')

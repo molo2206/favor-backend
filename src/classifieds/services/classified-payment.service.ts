@@ -223,12 +223,17 @@ export class ClassifiedPaymentService {
     }
     let res: any;
     try {
-      res = await this.pawapay.createDepositSimple({
-        amount: String(this.payable(payment)), // ✅ forfait + frais de transaction
-        currency: payment.currency,
-        provider: dto.provider,
-        phone: dto.phone.replace(/^\+/, ''),
-      });
+      res = await this.pawapay.createDepositSimple(
+        {
+          amount: String(this.payable(payment)), // ✅ forfait + frais de transaction
+          currency: payment.currency,
+          provider: dto.provider,
+          phone: dto.phone.replace(/^\+/, ''),
+        },
+        undefined,
+        // ✅ Paiement relié à l'annonce (trace payment_attempts) ; le rattrapage 24 h de l'annonce reste inchangé
+        { type: 'CLASSIFIED', referenceId: payment.id, referenceLabel: ad?.id ?? payment.id, userId: (payment as any).userId ?? null, guard: false, lang },
+      );
     } catch (e: any) {
       const msg = e?.response?.data?.failureReason?.failureMessage || e?.message || this.common.t('classified.payment_failed', lang);
       await this.fail(payment, String(msg), lang);

@@ -122,6 +122,7 @@ import { FinanceModule } from './backOffice/finance/finance.module';
 import { NeedsModule } from './backOffice/needs/needs.module';
 // ✅ AJOUT : annonces type Jiji (publication payante, tarifs par ville)
 import { ClassifiedsModule } from './classifieds/classifieds.module';
+import { AdsModule } from './ads/ads.module';
 import { VehicleRegistrationModule } from './vehicle-registration/vehicle-registration.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { PosModule } from './pos/pos.module';
@@ -297,6 +298,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     FinanceModule, // ✅ BackOffice — Trésorerie (cash flow)
     NeedsModule, // ✅ BackOffice — États de besoins (validation hiérarchique, décaissement, exécution)
     ClassifiedsModule,
+    AdsModule, // ✅ Favor Ads (publicité)
     VehicleRegistrationModule, // ✅ enregistrement des véhicules (propriétaire + commissionnaire)
     InventoryModule, // ✅ Inventaire avancé + capacités par type (socle POS & synchro offline)
     PosModule, // ✅ Point de vente (caisse) + synchro offline par lots

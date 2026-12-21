@@ -40,6 +40,7 @@
   "order_delivered": "Order delivered",
   "order_rejected": "Order cancelled",
   "order.order_request_aborted": "Request cancelled by client",
+  "order.payment_pending_auto_order": "Payment awaiting confirmation. As soon as your operator confirms it, your order will be created automatically: you will not be charged twice.",
   "order.profile_incomplete": "Please complete your profile before creating an order (missing email or phone).",
   "order.wholesale_min_quantity_required": "The product \"{{productName}}\" must have a minimum quantity defined for wholesale purchase.",
   "order.wholesale_min_quantity_error": "To buy wholesale, the minimum quantity for product \"{{productName}}\" is {{minQuantity}} units.",

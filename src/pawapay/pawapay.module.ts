@@ -5,11 +5,12 @@ import { PawapayController } from './pawapay.controller';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NetworkProvider } from './entity/network-provider.entity';
 import { CountryProvider } from './entity/country-provider.entity';
+import { PaymentAttemptEntity } from './entity/payment-attempt.entity';
 
 @Module({
   imports: [
     HttpModule,
-    TypeOrmModule.forFeature([CountryProvider, NetworkProvider]), 
+    TypeOrmModule.forFeature([CountryProvider, NetworkProvider, PaymentAttemptEntity]), 
   ],
   providers: [PawapayService],
   controllers: [PawapayController],

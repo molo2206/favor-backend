@@ -25,6 +25,7 @@ export enum NotificationType {
   MEDIA_PROJECT_UPDATE = 'media_project_update',
   // ✅ AJOUT : annonces (type Jiji)
   CLASSIFIED_UPDATE = 'classified_update',
+  AD_UPDATE = 'ad_update', // ✅ Favor Ads : campagne validée, refusée, terminée…
   LOGISTIC = 'LOGISTIC',
   NEED_REQUEST = 'need_request', // ✅ états de besoins : à valider, approuvé, rejeté, correction, validé, payé
   FINANCE = 'finance', // ✅ trésorerie (cash flow) : mouvement à valider, validé, refusé, solde bas

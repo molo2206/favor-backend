@@ -40,6 +40,7 @@
   "order_delivered": "Commande livrée",
   "order_rejected": "Commande annulée",
   "order.order_request_aborted": "Requête annulée par le client",
+  "order.payment_pending_auto_order": "Paiement en cours de confirmation. Dès que votre opérateur le confirme, votre commande sera créée automatiquement : vous ne serez pas débité deux fois.",
   "order.profile_incomplete": "Veuillez compléter votre profil avant de créer une commande (email ou téléphone manquant).",
   "order.wholesale_min_quantity_required": "Le produit \"{{productName}}\" doit avoir une quantité minimale définie pour l'achat en gros.",
   "order.wholesale_min_quantity_error": "Pour acheter en gros, la quantité minimale pour le produit \"{{productName}}\" est de {{minQuantity}} unités.",

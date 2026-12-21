@@ -4,6 +4,7 @@ import { NotificationIntelligenceService } from 'src/notification/notification-i
 import { OrderNotificationHelper } from 'src/notification/utils/order-notification.helper';
 import { OrderCallService } from './order-call.service';
 import { UserPaymentMethodsService } from 'src/users/payment-methods/user-payment-methods.service';
+import { OnModuleInit } from '@nestjs/common';
 import {
   BadRequestException,
   ForbiddenException,
@@ -43,6 +44,7 @@ import { CompanyType } from 'src/company/enum/type.company.enum';
 import { CompanyEntity } from 'src/company/entities/company.entity';
 import { GeneratePin } from 'src/users/utility/helpers/GeneratePin.util';
 import { PawapayService } from 'src/pawapay/pawapay.service';
+import { PaymentAttemptType } from 'src/pawapay/entity/payment-attempt.entity';
 import { UserHasCompanyEntity } from 'src/user_has_company/entities/user_has_company.entity';
 import { PaginatedResponseDto } from './dto/paginated-response.dto';
 import { PaymentMethod } from 'src/operation/enum/payment-method.enum';
@@ -106,7 +108,7 @@ const ORDER_STAFF_CHANNELS = (process.env.ORDER_STAFF_NOTIFICATION_CHANNELS || '
   .filter(Boolean);
 
 @Injectable()
-export class OrderService {
+export class OrderService implements OnModuleInit {
   constructor(
     @InjectRepository(OrderEntity) private readonly orderRepo: Repository<OrderEntity>,
     @InjectRepository(OrderItemEntity) private readonly orderItemRepo: Repository<OrderItemEntity>,
@@ -255,11 +257,59 @@ export class OrderService {
     return code;
   }
 
+  /**
+   * 💳 Paiement confirmé → création de la commande (UNE SEULE FOIS).
+   *  Appelé par PawaPay (callback) ou par la vérification automatique quand un paiement
+   *  validé en retard (après le délai d'attente) est enfin confirmé.
+   */
+  onModuleInit() {
+    this.pawapayService.registerCompletionHandler(PaymentAttemptType.ORDER, async (attempt) => {
+      if (!attempt.userId) throw new Error('Utilisateur du paiement inconnu');
+      const user = await this.userRepository.findOne({ where: { id: attempt.userId } });
+      if (!user) throw new Error(`Utilisateur ${attempt.userId} introuvable`);
+      const order = await this.createOrder(
+        { ...(attempt.payload || {}) } as CreateOrderDto,
+        user,
+        undefined,
+        attempt.lang || undefined,
+        { prepaidAttemptId: attempt.id },
+      );
+      return { orderId: (order as any)?.id ?? null };
+    });
+  }
+
+  /** Demande de commande gardée avec le paiement (sans secrets : PIN, jeton F-Pay) */
+  private sanitizeOrderPayload(dto: CreateOrderDto): any {
+    const { pin, access_token, ...rest } = (dto || {}) as any;
+    return JSON.parse(JSON.stringify(rest));
+  }
+
   async createOrder(
     createOrderDto: CreateOrderDto,
     user: UserEntity,
     signal?: AbortSignal,
     langHeader?: string,
+    opts?: { prepaidAttemptId?: string },
+  ): Promise<OrderEntity> {
+    const payState = { attemptId: null as string | null, claimed: false, orderSaved: false };
+    try {
+      return await this.createOrderInternal(createOrderDto, user, signal, langHeader, opts, payState);
+    } catch (e: any) {
+      // Paiement réussi et réservé, mais la commande n'a pas pu être créée → signalé à l'admin
+      if (payState.claimed && !payState.orderSaved && payState.attemptId && !opts?.prepaidAttemptId) {
+        await this.pawapayService.flagAttemptForReview(payState.attemptId, String(e?.message || e)).catch(() => undefined);
+      }
+      throw e;
+    }
+  }
+
+  private async createOrderInternal(
+    createOrderDto: CreateOrderDto,
+    user: UserEntity,
+    signal: AbortSignal | undefined,
+    langHeader: string | undefined,
+    opts: { prepaidAttemptId?: string } | undefined,
+    payState: { attemptId: string | null; claimed: boolean; orderSaved: boolean },
   ): Promise<OrderEntity> {
     // ✅ Moyen de paiement enregistré : mode, opérateur et numéro remplis depuis le profil de l'utilisateur
     await this.userPaymentMethods.applyTo(createOrderDto, user.id, langHeader || this.getUserLanguage(user));
@@ -457,7 +507,44 @@ export class OrderService {
         console.log('[Order] Création dépôt Pawapay :', pawapayData);
 
         try {
-          const pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData, signal);
+          let pawapayResponse: any;
+          if (opts?.prepaidAttemptId) {
+            // ✅ Commande créée À PARTIR d'un paiement déjà confirmé (callback / vérification automatique)
+            const att = await this.pawapayService.getAttempt(opts.prepaidAttemptId);
+            if (!att || att.status !== 'COMPLETED') {
+              throw new BadRequestException('Paiement non confirmé : commande non créée.');
+            }
+            if (
+              Number(att.amount).toFixed(2) !== Number(amountForPawapay).toFixed(2) ||
+              String(att.currency).toUpperCase() !== String(orderCurrency).toUpperCase()
+            ) {
+              throw new BadRequestException(
+                `Montant payé (${att.amount} ${att.currency}) différent du montant de la commande (${amountForPawapay} ${orderCurrency}).`,
+              );
+            }
+            pawapayResponse = { finalStatus: { data: { status: 'COMPLETED', depositId: att.depositId } }, attemptId: att.id, prepaid: true };
+          } else {
+            // 🛡️ Anti double débit : même utilisateur + montant + devise + téléphone + panier
+            const fingerprint = PawapayService.fingerprintOf([
+              user.id,
+              'ORDER',
+              Number(amountForPawapay).toFixed(2),
+              orderCurrency,
+              phon,
+              provider,
+              JSON.stringify(orderItems || []),
+            ]);
+            pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData, signal, {
+              type: PaymentAttemptType.ORDER,
+              referenceLabel: invoiceNumb,
+              userId: user.id,
+              guard: true,
+              fingerprint,
+              payload: this.sanitizeOrderPayload(createOrderDto),
+              lang,
+            });
+          }
+          payState.attemptId = pawapayResponse?.attemptId ?? null;
           console.log('[Order] Réponse Pawapay :', JSON.stringify(pawapayResponse, null, 2));
 
           const depositStatus = pawapayResponse.finalStatus?.data?.status;
@@ -467,6 +554,18 @@ export class OrderService {
 
           if (depositStatus === 'COMPLETED') {
             console.log('[Order] ✅ Dépôt Pawapay confirmé : COMPLETED');
+            // 🔒 Réservation du paiement : il ne créera qu'UNE commande (déjà réservé si prepaid)
+            if (payState.attemptId && !opts?.prepaidAttemptId) {
+              const claimed = await this.pawapayService.claimAttempt(payState.attemptId);
+              if (!claimed) {
+                throw new BadRequestException({
+                  statusCode: HttpStatus.BAD_REQUEST,
+                  code: 'PAYMENT_ALREADY_COMPLETED',
+                  message: 'Ce paiement a déjà servi à créer votre commande. Vérifiez vos commandes.',
+                });
+              }
+              payState.claimed = true;
+            }
             paymentStatus = PaymentStatus.PAID;
             orderStatus = OrderStatus.VALIDATED;
             isPaidByMobileMoney = true;
@@ -500,10 +599,12 @@ export class OrderService {
             });
           } else if (depositStatus === 'TIMEOUT') {
             console.log('[Order] ⏳ Timeout du polling');
+            // ✅ Le paiement reste suivi : s'il est validé, la commande est créée AUTOMATIQUEMENT
             throw new BadRequestException({
               statusCode: HttpStatus.BAD_REQUEST,
-              message: failureReason?.failureMessage || `Le paiement est en cours de traitement (${lastStatus}). Veuillez vérifier le statut plus tard.`,
-              code: failureReason?.failureCode || 'POLLING_TIMEOUT',
+              message: this.i18nService.translate('order.payment_pending_auto_order', lang),
+              code: 'PAYMENT_PENDING_CONFIRMATION',
+              depositId: pawapayResponse?.deposit?.depositId ?? null,
               provider: pawapayData.provider,
               lastStatus: lastStatus,
             });
@@ -675,6 +776,11 @@ export class OrderService {
       paid: paymentStatus === PaymentStatus.PAID,
     });
     await this.orderRepo.save(order);
+    payState.orderSaved = true;
+    // ✅ Paiement relié à la commande créée (et doublons éventuels signalés)
+    if (payState.attemptId && paymentStatus === PaymentStatus.PAID) {
+      await this.pawapayService.markAttemptUsed(payState.attemptId, order.id).catch(() => undefined);
+    }
 
     const orderItemEntities: OrderItemEntity[] = [];
     const groupedByCompany = new Map<string, { companyId: string; items: SubOrderItemEntity[]; total: number }>();
@@ -977,6 +1083,7 @@ export class OrderService {
     await this.userPaymentMethods.applyTo(payOrderDto, user.id, langHeader || this.getUserLanguage(user));
     const { orderId, paymentMethod, provider, phone, access_token, transactionFee, appliedFeeRate } = payOrderDto;
     const lang = langHeader || this.getUserLanguage(user);
+    let payAttemptId: string | null = null; // ✅ trace du paiement Mobile Money (payment_attempts)
 
     if (signal?.aborted) {
       throw new BadRequestException(
@@ -1102,7 +1209,16 @@ export class OrderService {
       // 1. PAWAPAY - OBLIGATOIRE (IDENTIQUE à createOrder)
       // ============================================================
       try {
-        const pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData, signal);
+        // 🛡️ Paiement relié à la commande + anti double débit (paiement réussi ou en cours pour cette commande)
+        const pawapayResponse = await this.pawapayService.createDepositSimple(pawapayData, signal, {
+          type: PaymentAttemptType.ORDER_PAY,
+          referenceId: order.id,
+          referenceLabel: order.invoiceNumber,
+          userId: user.id,
+          guard: true,
+          lang,
+        });
+        payAttemptId = pawapayResponse?.attemptId ?? null;
         console.log('[PayOrder] Réponse Pawapay :', JSON.stringify(pawapayResponse, null, 2));
 
         const depositStatus = pawapayResponse.finalStatus?.data?.status;
@@ -1368,6 +1484,10 @@ export class OrderService {
     order.grandTotal = totalAmountValue;
 
     await this.orderRepo.save(order);
+    // ✅ Paiement Mobile Money utilisé pour cette commande (et doublons éventuels signalés)
+    if (payAttemptId && paymentStatus === PaymentStatus.PAID) {
+      await this.pawapayService.markAttemptUsed(payAttemptId, order.id).catch(() => undefined);
+    }
 
     // 8. Mettre à jour les sous-commandes
     if (paymentStatus === PaymentStatus.PAID) {
@@ -4003,4 +4123,4 @@ export class OrderService {
       console.error('Erreur dans processOrderCancellation:', error);
     }
   }
-}
+}
