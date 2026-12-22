@@ -316,7 +316,17 @@ export class CensusService {
 
         if (query.type) qb.andWhere('r.type = :type', { type: query.type });
         if (query.status) qb.andWhere('r.status = :status', { status: query.status });
-        if (query.cityId) qb.andWhere('r.cityId = :cityId', { cityId: query.cityId });
+        // 🌍 Pays / ville : seulement les fiches d'ENTREPRISES, selon la localisation de l'entreprise
+        if (query.countryId) {
+            qb.andWhere(
+                `r.vendorCompanyId IN (SELECT cpy.id FROM company cpy LEFT JOIN cities cci ON cci.id = cpy.cityId
+                                        WHERE cpy.countryId = :countryId OR cci.countryId = :countryId)`,
+                { countryId: query.countryId },
+            );
+        }
+        if (query.cityId) {
+            qb.andWhere('r.vendorCompanyId IN (SELECT cpy2.id FROM company cpy2 WHERE cpy2.cityId = :cityId)', { cityId: query.cityId });
+        }
         if (query.assignedToId) qb.andWhere('r.assignedToId = :agent', { agent: query.assignedToId });
         if (String(query.due || '').toLowerCase() === 'true') {
             qb.andWhere('r.nextFollowUpAt <= :now', { now: new Date() }).andWhere('r.status IN (:...open)', { open: OPEN });

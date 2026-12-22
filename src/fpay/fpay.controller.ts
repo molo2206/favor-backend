@@ -533,7 +533,10 @@ export class FpayController {
                 redirectUrl.searchParams.set('description', description);
             }
 
-            this.logger.log(`🔗 URL OAuth FPay (client_token: ${clientToken ? '✅' : '❌'}): ${redirectUrl.toString()}`);
+            // 🔒 URL journalisée sans la valeur du client_token
+            const safeUrl = new URL(redirectUrl.toString());
+            if (safeUrl.searchParams.has('client_token')) safeUrl.searchParams.set('client_token', '***');
+            this.logger.log(`🔗 URL OAuth FPay (client_token: ${clientToken ? '✅' : '❌'}): ${safeUrl.toString()}`);
 
             return res.json({
                 status: 'success',

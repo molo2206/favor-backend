@@ -1,5 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { ObjectivePeriodicity } from '../enums/objective-periodicity.enum';
+import { ObjectiveStatus } from '../enums/objective-status.enum';
 
 /**
  * Objectif de contact que le SERVICE CLIENT se fixe.
@@ -9,6 +10,7 @@ import { ObjectivePeriodicity } from '../enums/objective-periodicity.enum';
  */
 @Entity('service_client_objectives')
 @Index('idx_sco_active', ['isActive'])
+@Index('idx_sco_owner_status', ['ownerId', 'status'])
 export class ServiceClientObjective {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -38,6 +40,33 @@ export class ServiceClientObjective {
 
   @Column({ type: 'varchar', length: 36, nullable: true })
   createdById?: string | null;
+
+  /** 👤 Responsable de l'objectif : lui seul (ou un SUPER_ADMIN) le gère, y coche des contacts et le conclut */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  ownerId?: string | null;
+
+  @Column({ type: 'enum', enum: ObjectiveStatus, default: ObjectiveStatus.IN_PROGRESS })
+  status: ObjectiveStatus;
+
+  /** Dates prévues (facultatives) : passée la date de fin, l'objectif est signalé « à conclure » */
+  @Column({ type: 'date', nullable: true })
+  startDate?: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  endDate?: string | null;
+
+  @Column({ type: 'datetime', precision: 6, nullable: true })
+  completedAt?: Date | null;
+
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  completedById?: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  completionNote?: string | null;
+
+  /** Bilan figé au moment de la conclusion */
+  @Column({ type: 'json', nullable: true })
+  completionSummary?: Record<string, any> | null;
 
   @CreateDateColumn()
   createdAt: Date;

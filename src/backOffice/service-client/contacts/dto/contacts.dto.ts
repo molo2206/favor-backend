@@ -1,4 +1,5 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsEnum, IsInt, IsObject, IsOptional, IsString, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEnum, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { ContactRefType } from '../enums/contact-ref-type.enum';
 import { ObjectivePeriodicity } from '../enums/objective-periodicity.enum';
 
@@ -11,6 +12,27 @@ export class UpsertObjectiveDto {
   @IsOptional() @IsEnum(ObjectivePeriodicity) periodicity?: ObjectivePeriodicity;
   @IsOptional() @IsInt() @Min(0) targetCount?: number;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  /** Dates prévues (facultatives), format AAAA-MM-JJ */
+  @IsOptional() @IsDateString() startDate?: string;
+  @IsOptional() @IsDateString() endDate?: string;
+  /** Responsable : seul un SUPER_ADMIN peut créer / attribuer un objectif pour quelqu'un d'autre */
+  @IsOptional() @IsString() ownerId?: string;
+}
+
+/** Conclure / annuler un objectif */
+export class CompleteObjectiveDto {
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
+}
+
+/** Historique d'un objectif */
+export class ObjectiveHistoryQueryDto {
+  @IsOptional() @IsString() periodKey?: string;
+  @IsOptional() @IsString() clientUserId?: string;
+  @IsOptional() @IsString() agentId?: string;
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
 /** Disponibiliser une LTA au service client d'une entreprise précise */

@@ -180,7 +180,7 @@ export class FcmService implements OnModuleInit {
 
     console.log(` Envoi push à ${userId} avec ${tokens.length} token(s)`);
     tokens.forEach((t) =>
-      console.log(`   token: ${t.token.substring(0, 30)}...`),
+      console.log(`   token: …${String(t.token).slice(-6)}`), // 🔒 seulement la fin du jeton
     );
 
     const stringData = this.toStringData(data);

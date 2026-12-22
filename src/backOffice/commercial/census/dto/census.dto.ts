@@ -60,6 +60,9 @@ export class QueryCensusDto {
     @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number = 20;
     @IsOptional() @IsEnum(CensusType) type?: CensusType;
     @IsOptional() @IsEnum(CensusStatus) status?: CensusStatus;
+    /** Pays de l'entreprise (fiches d'entreprises seulement) */
+    @IsOptional() @IsString() countryId?: string;
+    /** Ville de l'entreprise (fiches d'entreprises seulement) */
     @IsOptional() @IsString() cityId?: string;
     @IsOptional() @IsString() assignedToId?: string;
     @IsOptional() @IsString() search?: string;

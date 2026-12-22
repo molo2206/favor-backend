@@ -13,7 +13,8 @@ import { CreateCensusDto, CreateFollowupDto, ImportInactiveDto, QueryCandidatesD
  *
  *  GET    /commercial/census/candidates            clients / entreprises EXISTANTS à recenser (avec leur fiche ou non)
  *  POST   /commercial/census                       nouvelle fiche (userId pour un client, vendorCompanyId pour une entreprise)
- *  GET    /commercial/census                       liste (type, status, cityId, assignedToId, search, due=true, inactiveDays)
+ *  GET    /commercial/census                       liste (type, status, countryId, cityId, assignedToId, search, due=true, inactiveDays)
+ *                                                  countryId / cityId = pays / ville de l'entreprise (fiches d'entreprises seulement)
  *  GET    /commercial/census/stats                 statistiques
  *  POST   /commercial/census/import-inactive       fiches des anciens clients / vendeurs de la plateforme
  *  GET    /commercial/census/:id                   fiche + activité sur la plateforme + relances

@@ -252,10 +252,11 @@ export class NotificationsGateway
 
     console.log('═══════════════════════════════════════════');
     console.log('📥 [connection] DEBUG');
-    console.log('   body.data            :', JSON.stringify(data));
-    console.log('   handshake.auth       :', JSON.stringify(socket.handshake?.auth));
-    console.log('   handshake.query.token:', JSON.stringify(socket.handshake?.query?.token));
-    console.log('   headers.authorization:', JSON.stringify(socket.handshake?.headers?.authorization));
+    // 🔒 Ne jamais écrire un jeton (JWT) dans les logs : seulement sa présence
+    console.log('   body.data            :', data ? (typeof data === 'string' ? '[chaîne masquée]' : `[objet : ${Object.keys(data as any).join(', ')}]`) : '∅');
+    console.log('   handshake.auth       :', socket.handshake?.auth ? `[clés : ${Object.keys(socket.handshake.auth).join(', ')}]` : '∅');
+    console.log('   handshake.query.token:', socket.handshake?.query?.token ? '✅ présent (masqué)' : '❌');
+    console.log('   headers.authorization:', socket.handshake?.headers?.authorization ? '✅ présent (masqué)' : '❌');
     console.log('═══════════════════════════════════════════');
 
     // ============================================================
@@ -689,9 +690,10 @@ export class NotificationsGateway
   async handleConnection(client: Socket) {
     console.log('═══════════════════════════════════════════');
     console.log(`🔌 Nouveau socket : ${client.id}`);
-    console.log('   auth            :', JSON.stringify(client.handshake?.auth));
-    console.log('   query.token     :', JSON.stringify(client.handshake?.query?.token));
-    console.log('   headers.auth    :', JSON.stringify(client.handshake?.headers?.authorization));
+    // 🔒 Ne jamais écrire un jeton (JWT) dans les logs : seulement sa présence
+    console.log('   auth            :', client.handshake?.auth ? `[clés : ${Object.keys(client.handshake.auth).join(', ')}]` : '∅');
+    console.log('   query.token     :', client.handshake?.query?.token ? '✅ présent (masqué)' : '❌');
+    console.log('   headers.auth    :', client.handshake?.headers?.authorization ? '✅ présent (masqué)' : '❌');
     console.log('═══════════════════════════════════════════');
 
     const token = this.wsAuthHelper.extractToken(client);
@@ -1789,4 +1791,4 @@ export class NotificationsGateway
     const sockets = await this.server.in(roomName).fetchSockets();
     return sockets.length;
   }
-}
+}

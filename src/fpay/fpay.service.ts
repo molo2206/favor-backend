@@ -1519,7 +1519,7 @@ export class FpayService {
             };
 
             this.logger.log(`📤 Appel API PARRAINAGE: ${url}`);
-            this.logger.log(`📤 Headers Authorization: ${cleanPayerApiKey.substring(0, 50)}...`);
+            this.logger.log(`📤 Headers Authorization: ${cleanPayerApiKey ? '✅ clé présente (masquée)' : '❌ absente'}`); // 🔒 jamais la clé dans les logs
             this.logger.log(`📤 Payload COMPLET:`, JSON.stringify(sendData, null, 2));
 
             const response = await firstValueFrom(
