@@ -4,7 +4,7 @@ import { CurrentUser } from 'src/users/utility/decorators/current-user-decorator
 import { UserEntity } from 'src/users/entities/user.entity';
 import { LtaAccountingService } from './lta-accounting.service';
 import {
-  ApplyLtaChargeDto, ApplyLtaChargesBulkDto, CreateLtaChargeTypeDto, CreateLtaRateDto, LtaAccountingSummaryDto,
+  ApplyLtaChargeDto, ApplyLtaChargesBulkDto, CreateLtaChargeTypeDto, CreateLtaRateDto,
   UpdateLtaChargeDto, UpdateLtaChargeTypeDto, UpdateLtaRateDto,
 } from './dto/lta-accounting.dto';
 
@@ -13,7 +13,7 @@ import {
  *
  *  Tarifs (gain par kg et par ville, propres à chaque entreprise)
  *   GET    /lta-accounting/rates                    mes tarifs (?companyId= pour un SUPER_ADMIN)
- *   POST   /lta-accounting/rates                    { cityId, ratePerKg (USD), transportMode }
+ *   POST   /lta-accounting/rates                    { cityName (Google Maps), countryName, ratePerKg (USD), transportMode }
  *   PATCH  /lta-accounting/rates/:id
  *   DELETE /lta-accounting/rates/:id
  *
@@ -31,8 +31,7 @@ import {
  *   DELETE /lta-accounting/lta/:ltaId/charges/:chargeId
  *
  *  Résultat
- *   GET    /lta-accounting/lta/:ltaId/result        résultat par ville (gain − charges)
- *   GET    /lta-accounting/summary                  toutes mes LTA sur une période, par ville
+ *   GET    /lta-accounting/lta/:ltaId/result        résultat de CETTE LTA / sous-LTA, par ville (gain − charges)
  */
 @Controller('lta-accounting')
 @UseGuards(AuthentificationGuard)
@@ -79,12 +78,6 @@ export class LtaAccountingController {
   @Delete('charge-types/:id')
   deleteChargeType(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: UserEntity) {
     return this.accounting.deleteChargeType(id, user as any);
-  }
-
-  // ---- Résumé (avant les routes lta/:ltaId) ----
-  @Get('summary')
-  summary(@Query() dto: LtaAccountingSummaryDto, @CurrentUser() user: UserEntity) {
-    return this.accounting.summary(dto, user as any);
   }
 
   // ---- Charges d'une LTA ----

@@ -5,7 +5,9 @@ import { LtaChargeAllocation, LtaChargeScope } from '../lta-accounting.enums';
 
 /** 💰 Tarif : gain par kg (en dollars) pour une ville */
 export class CreateLtaRateDto {
-  @IsUUID() cityId: string;
+  /** Ville choisie sur Google Maps (ex. « Goma » ou « Goma, RDC ») */
+  @IsString() @MaxLength(120) cityName: string;
+  @IsOptional() @IsString() @MaxLength(120) countryName?: string;
   @Type(() => Number) @IsNumber() @Min(0) ratePerKg: number;
   /** AIR, SEA ou ALL (défaut : ALL) */
   @IsOptional() @IsIn(['AIR', 'SEA', 'ALL']) transportMode?: string;
@@ -15,6 +17,8 @@ export class CreateLtaRateDto {
 }
 
 export class UpdateLtaRateDto {
+  @IsOptional() @IsString() @MaxLength(120) cityName?: string;
+  @IsOptional() @IsString() @MaxLength(120) countryName?: string;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) ratePerKg?: number;
   @IsOptional() @IsIn(['AIR', 'SEA', 'ALL']) transportMode?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
@@ -61,13 +65,3 @@ export class UpdateLtaChargeDto {
   @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
 
-/** 📊 Résumé sur une période */
-export class LtaAccountingSummaryDto {
-  @IsOptional() @IsDateString() from?: string;
-  @IsOptional() @IsDateString() to?: string;
-  /** true = sous-LTA seulement ; false = LTA mères seulement ; absent = toutes */
-  @IsOptional() @IsIn(['true', 'false']) subLta?: string;
-  /** SUPER_ADMIN : une entreprise précise */
-  @IsOptional() @IsUUID() companyId?: string;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) limit?: number;
-}

@@ -6,7 +6,7 @@ import { LtaChargeTypeEntity } from './entities/lta-charge-type.entity';
 import { LtaChargeEntity } from './entities/lta-charge.entity';
 import { LtaChargeAllocation, LtaChargeScope, LTA_RATE_ALL_MODES } from './lta-accounting.enums';
 import {
-  ApplyLtaChargeDto, ApplyLtaChargesBulkDto, CreateLtaChargeTypeDto, CreateLtaRateDto, LtaAccountingSummaryDto,
+  ApplyLtaChargeDto, ApplyLtaChargesBulkDto, CreateLtaChargeTypeDto, CreateLtaRateDto,
   UpdateLtaChargeDto, UpdateLtaChargeTypeDto, UpdateLtaRateDto,
 } from './dto/lta-accounting.dto';
 
@@ -105,18 +105,25 @@ export class LtaAccountingService {
     return { message: 'Tarifs par ville.', data };
   }
 
+  /** Ville saisie (Google Maps) → nom affiché + clé de rapprochement */
+  private cityOf(value?: string | null): { cityName: string; cityKey: string } {
+    const cityName = cityLabel(value);
+    const key = cityKey(value);
+    if (!key) throw new BadRequestException('Indiquez la ville.');
+    return { cityName, cityKey: key };
+  }
+
   async createRate(dto: CreateLtaRateDto, user: Actor) {
     const cid = this.companyOf(user, dto.companyId);
-    const city = (await this.dataSource.query('SELECT id, name FROM cities WHERE id = ? LIMIT 1', [dto.cityId]))[0];
-    if (!city) throw new NotFoundException('Ville introuvable.');
+    const city = this.cityOf(dto.cityName);
     const mode = dto.transportMode || LTA_RATE_ALL_MODES;
-    const exists = await this.rateRepo.findOne({ where: { companyId: cid, cityId: dto.cityId, transportMode: mode } });
-    if (exists) throw new ConflictException(`Un tarif existe déjà pour ${city.name} (${mode}) : modifiez-le.`);
+    const exists = await this.rateRepo.findOne({ where: { companyId: cid, cityKey: city.cityKey, transportMode: mode } });
+    if (exists) throw new ConflictException(`Un tarif existe déjà pour ${exists.cityName} (${mode}) : modifiez-le.`);
     const saved = await this.rateRepo.save(
       this.rateRepo.create({
         companyId: cid,
-        cityId: city.id,
-        cityName: city.name,
+        ...city,
+        countryName: dto.countryName?.trim() || null,
         transportMode: mode,
         ratePerKg: dto.ratePerKg,
         isActive: dto.isActive ?? true,
@@ -135,11 +142,18 @@ export class LtaAccountingService {
 
   async updateRate(id: string, dto: UpdateLtaRateDto, user: Actor) {
     const rate = await this.loadRate(id, user);
-    if (dto.transportMode && dto.transportMode !== rate.transportMode) {
-      const dup = await this.rateRepo.findOne({ where: { companyId: rate.companyId, cityId: rate.cityId, transportMode: dto.transportMode } });
-      if (dup) throw new ConflictException(`Un tarif existe déjà pour ${rate.cityName} (${dto.transportMode}).`);
-      rate.transportMode = dto.transportMode;
+    const name = dto.cityName !== undefined ? cityLabel(dto.cityName) : rate.cityName;
+    const key = cityKey(name);
+    if (!key) throw new BadRequestException('Précisez la ville.');
+    const mode = dto.transportMode || rate.transportMode;
+    if (key !== rate.cityKey || mode !== rate.transportMode) {
+      const dup = await this.rateRepo.findOne({ where: { companyId: rate.companyId, cityKey: key, transportMode: mode } });
+      if (dup && dup.id !== rate.id) throw new ConflictException(`Un tarif existe déjà pour ${dup.cityName} (${mode}).`);
     }
+    rate.cityName = name;
+    rate.cityKey = key;
+    rate.transportMode = mode;
+    if (dto.countryName !== undefined) rate.countryName = dto.countryName?.trim() || null;
     if (dto.ratePerKg !== undefined) rate.ratePerKg = dto.ratePerKg;
     if (dto.isActive !== undefined) rate.isActive = dto.isActive;
     return { message: 'Tarif modifié.', data: await this.rateRepo.save(rate) };
@@ -291,7 +305,7 @@ export class LtaAccountingService {
     // Tarif applicable par ville : mode de transport exact d'abord, sinon « ALL »
     const rateByCity = new Map<string, LtaCityRateEntity>();
     for (const r of rates) {
-      const k = cityKey(r.cityName);
+      const k = cityKey(r.cityName); // recalculée (même règle que pour les shipments)
       const current = rateByCity.get(k);
       const exact = r.transportMode === lta.type;
       if (!current || (exact && current.transportMode !== lta.type)) {
@@ -424,71 +438,6 @@ export class LtaAccountingService {
         marginPercent: totalGain > 0 ? Math.round((totalResult / totalGain) * 1000) / 10 : null,
       },
       alerts,
-    };
-  }
-
-  /** 📊 Résultat de toutes mes LTA sur une période, par ville (dans une seule devise) */
-  async summary(dto: LtaAccountingSummaryDto, user: Actor) {
-    const cid = this.companyOf(user, dto.companyId);
-    const currency = 'USD';
-    const limit = Math.min(1000, Math.max(1, Number(dto.limit) || 300));
-    // Mes LTA + les sous-LTA de mes LTA mères (elles suivent mes tarifs)
-    const where: string[] = ['(Issued_byId = ? OR (sub_lta = 1 AND externalLtaNumber IN (SELECT m.ltaNumber FROM lta m WHERE m.Issued_byId = ? AND m.sub_lta = 0)))'];
-    const params: any[] = [cid, cid];
-    if (dto.from) { where.push('issueDate >= ?'); params.push(dto.from.slice(0, 10)); }
-    if (dto.to) { where.push('issueDate <= ?'); params.push(dto.to.slice(0, 10)); }
-    if (dto.subLta === 'true') where.push('sub_lta = 1');
-    if (dto.subLta === 'false') where.push('sub_lta = 0');
-    const ltas: LtaRow[] = await this.dataSource.query(
-      `SELECT id, ltaNumber, sub_lta, Issued_byId, currency, type, destination, externalLtaNumber, issueDate
-         FROM lta WHERE ${where.join(' AND ')} ORDER BY issueDate DESC LIMIT ${limit}`,
-      params,
-    );
-    const ratesCache = new Map<string, LtaCityRateEntity[]>();
-    const ratesOf = async (companyId: string) => {
-      if (!ratesCache.has(companyId)) ratesCache.set(companyId, await this.rateRepo.find({ where: { companyId, isActive: true } }));
-      return ratesCache.get(companyId)!;
-    };
-    const byCity = new Map<string, { city: string; ltas: number; shipments: number; kg: number; gain: number; charges: number; result: number }>();
-    const ltaRows: any[] = [];
-    const alerts = new Set<string>();
-    const totals = { ltas: ltas.length, shipments: 0, kg: 0, gain: 0, charges: 0, result: 0 };
-    for (const l of ltas) {
-      await this.withRateOwner(l);
-      const r = await this.compute(l, await ratesOf(l.rateCompanyId || l.Issued_byId));
-      r.alerts.forEach((a) => alerts.add(`${l.ltaNumber} : ${a}`));
-      ltaRows.push({ ...r.lta, totals: r.totals, alerts: r.alerts.length });
-      totals.shipments += r.totals.shipments;
-      totals.kg += r.totals.kg;
-      totals.gain += r.totals.gain;
-      totals.charges += r.totals.charges;
-      totals.result += r.totals.result;
-      for (const c of r.cities) {
-        const k = cityKey(c.city);
-        const a = byCity.get(k) || { city: c.city, ltas: 0, shipments: 0, kg: 0, gain: 0, charges: 0, result: 0 };
-        a.ltas += 1; a.shipments += c.shipments; a.kg += c.kg; a.gain += c.gain; a.charges += c.charges; a.result += c.result;
-        byCity.set(k, a);
-      }
-    }
-    const cities = [...byCity.values()]
-      .map((c) => ({ ...c, kg: r2(c.kg), gain: r2(c.gain), charges: r2(c.charges), result: r2(c.result), marginPercent: c.gain > 0 ? Math.round((c.result / c.gain) * 1000) / 10 : null }))
-      .sort((a, b) => b.result - a.result);
-    return {
-      message: 'Résultat des LTA par ville (USD).',
-      data: {
-        companyId: cid,
-        currency,
-        period: { from: dto.from ?? null, to: dto.to ?? null },
-        totals: {
-          ...totals,
-          kg: r2(totals.kg), gain: r2(totals.gain), charges: r2(totals.charges), result: r2(totals.result),
-          marginPercent: totals.gain > 0 ? Math.round((totals.result / totals.gain) * 1000) / 10 : null,
-        },
-        cities,
-        ltas: ltaRows,
-        alerts: [...alerts].slice(0, 200),
-        truncated: ltas.length >= limit,
-      },
     };
   }
 }
