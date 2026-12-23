@@ -13,7 +13,9 @@ import { ADS_MAX_SPONSORED_COMPANIES, ADS_MAX_SPONSORED_PRODUCTS, ADS_REMINDER_D
 /** Campagne active, telle que gardée en mémoire pour la diffusion */
 type LiveAd = {
   id: string;
-  companyId: string;
+  companyId: string | null;
+  /** INTERNAL (entreprise de la plateforme) ou EXTERNAL (annonceur externe) */
+  source: string;
   format: AdFormat;
   placement: AdPlacement;
   cityId: string | null;
@@ -105,6 +107,8 @@ export class AdsServingService implements OnModuleDestroy {
         .createQueryBuilder(AdCampaign, 'c')
         .where('c.status = :s', { s: AdCampaignStatus.ACTIVE })
         .andWhere('(c.endsAt IS NULL OR c.endsAt > :now)', { now })
+        // Campagne programmée (annonceur externe) : diffusée seulement à partir de sa date de début
+        .andWhere('(c.startsAt IS NULL OR c.startsAt <= :now)', { now })
         .getMany();
       const productCampaigns = rows.filter((r) => r.format === AdFormat.PRODUCT).map((r) => r.id);
       if (productCampaigns.length) {
@@ -124,7 +128,8 @@ export class AdsServingService implements OnModuleDestroy {
     for (const r of rows) {
       byId.set(r.id, {
         id: r.id,
-        companyId: r.companyId,
+        companyId: r.companyId ?? null,
+        source: r.source || 'INTERNAL',
         format: r.format,
         placement: r.placement,
         cityId: r.cityId ?? null,
@@ -154,7 +159,7 @@ export class AdsServingService implements OnModuleDestroy {
     const byCompany = new Map<string, LiveAd[]>();
     const banners: LiveAd[] = [];
     for (const ad of byId.values()) {
-      if (ad.format === AdFormat.COMPANY) {
+      if (ad.format === AdFormat.COMPANY && ad.companyId) {
         const list = byCompany.get(ad.companyId) || [];
         list.push(ad);
         byCompany.set(ad.companyId, list);
@@ -301,6 +306,8 @@ export class AdsServingService implements OnModuleDestroy {
       targetId: b.bannerTargetId,
       url: b.bannerUrl,
       companyId: b.companyId,
+      /** true : bannière d'un annonceur externe (lien vers son site) */
+      external: b.source === 'EXTERNAL',
     }));
   }
 
@@ -385,7 +392,7 @@ export class AdsServingService implements OnModuleDestroy {
     try {
       const expired = await this.m
         .createQueryBuilder(AdCampaign, 'c')
-        .select(['c.id', 'c.createdById', 'c.title'])
+        .select(['c.id', 'c.createdById', 'c.title', 'c.source'])
         .where('c.status IN (:...s)', { s: [AdCampaignStatus.ACTIVE, AdCampaignStatus.PAUSED] })
         .andWhere('c.endsAt IS NOT NULL AND c.endsAt <= :now', { now })
         .take(500)
@@ -393,7 +400,7 @@ export class AdsServingService implements OnModuleDestroy {
       if (expired.length) {
         await this.m.update(AdCampaign, { id: In(expired.map((c) => c.id)) }, { status: AdCampaignStatus.EXPIRED });
         this.invalidate();
-        for (const c of expired) void this.common.notify(c.createdById, 'expired', { title: c.title }, { campaignId: c.id });
+        for (const c of expired) if (c.source !== 'EXTERNAL') void this.common.notify(c.createdById, 'expired', { title: c.title }, { campaignId: c.id });
       }
 
       if (ADS_REMINDER_DAYS > 0) {
@@ -401,6 +408,7 @@ export class AdsServingService implements OnModuleDestroy {
           .createQueryBuilder(AdCampaign, 'c')
           .select(['c.id', 'c.createdById', 'c.title', 'c.endsAt'])
           .where('c.status = :s AND c.reminderSent = 0', { s: AdCampaignStatus.ACTIVE })
+          .andWhere("(c.source IS NULL OR c.source <> 'EXTERNAL')")
           .andWhere('c.endsAt BETWEEN :now AND :limit', { now, limit: adsAddDays(now, ADS_REMINDER_DAYS) })
           .take(500)
           .getMany();

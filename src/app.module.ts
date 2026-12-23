@@ -51,6 +51,7 @@ import { ColisModule } from './logistique/colis.module';
 import { ShipmentModule } from './shipment/shipment.module';
 import { LtaModule } from './shipment/Lta/lta.module';
 import { LtaAccountingModule } from './lta-accounting/lta-accounting.module';
+import { RequisitionsModule } from './requisitions/requisitions.module';
 import { PawapayModule } from './pawapay/pawapay.module';
 import { OperationModule } from './operation/operation.module';
 import { AuditModule } from './audit/audit.module';
@@ -238,6 +239,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     ShipmentModule,
     LtaModule,
     LtaAccountingModule,
+    RequisitionsModule,
     PawapayModule,
     OperationModule,
     AuditModule,

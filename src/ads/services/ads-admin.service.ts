@@ -84,14 +84,17 @@ export class AdsAdminService {
     const qb = this.m
       .createQueryBuilder(AdCampaign, 'c')
       .leftJoin(CompanyEntity, 'co', 'co.id = c.companyId')
-      .addSelect(['co.companyName', 'co.logo']);
+      .leftJoin('ad_advertisers', 'adv', 'adv.id = c.advertiserId')
+      .addSelect(['co.companyName', 'co.logo'])
+      .addSelect('adv.name', 'adv_name');
+    if ((query as any).source) qb.andWhere('c.source = :src', { src: String((query as any).source).toUpperCase() });
     if (query.status) qb.andWhere('c.status = :s', { s: query.status });
     if (query.format) qb.andWhere('c.format = :f', { f: query.format });
     if (query.companyId) qb.andWhere('c.companyId = :cid', { cid: query.companyId });
     if (query.cityId) qb.andWhere('c.cityId = :city', { city: query.cityId });
     const total = await qb.getCount();
     const { entities, raw } = await qb.orderBy('c.createdAt', 'DESC').skip(skip).take(limit).getRawAndEntities();
-    const data = entities.map((c, i) => ({ ...c, companyName: raw[i]?.co_companyName ?? null, companyLogo: raw[i]?.co_logo ?? null }));
+    const data = entities.map((c, i) => ({ ...c, companyName: raw[i]?.co_companyName ?? null, companyLogo: raw[i]?.co_logo ?? null, advertiserName: raw[i]?.adv_name ?? null }));
     return { message: this.common.t('ads.campaigns_list', lang), data, meta: { page, limit, total, hasMore: skip + data.length < total } };
   }
 
@@ -132,6 +135,7 @@ export class AdsAdminService {
     this.common.assertAdmin(admin, lang);
     const c = await this.m.findOne(AdCampaign, { where: { id } });
     if (!c) throw new NotFoundException(this.common.t('ads.campaign_not_found', lang));
+    if ((c as any).source === 'EXTERNAL') throw new BadRequestException("Campagne d'annonceur externe : utilisez « arrêter » (/ads/admin/external-campaigns/:id/stop).");
     if (![AdCampaignStatus.PENDING_REVIEW, AdCampaignStatus.ACTIVE, AdCampaignStatus.PAUSED].includes(c.status)) {
       throw new BadRequestException(this.common.t('ads.cannot_reject', lang));
     }
@@ -175,9 +179,9 @@ export class AdsAdminService {
       ),
       q(`SELECT status, COUNT(*) AS campaigns FROM ad_campaigns GROUP BY status`),
       q(
-        `SELECT c.id, c.title, c.format, c.status, co.companyName, c.impressions, c.clicks,
+        `SELECT c.id, c.title, c.format, c.status, c.source, COALESCE(co.companyName, adv.name) AS companyName, c.impressions, c.clicks,
                 ROUND(IF(c.impressions > 0, c.clicks * 100 / c.impressions, 0), 2) AS ctr
-           FROM ad_campaigns c LEFT JOIN company co ON co.id = c.companyId
+           FROM ad_campaigns c LEFT JOIN company co ON co.id = c.companyId LEFT JOIN ad_advertisers adv ON adv.id = c.advertiserId
           WHERE c.status IN ('ACTIVE', 'PAUSED', 'EXPIRED')
           ORDER BY c.clicks DESC LIMIT 10`,
       ),

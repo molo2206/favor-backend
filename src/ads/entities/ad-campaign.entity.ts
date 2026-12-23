@@ -12,8 +12,25 @@ export class AdCampaign {
   @Column({ type: 'varchar', length: 40, unique: true })
   reference: string;
 
-  @Column({ type: 'varchar', length: 36 })
-  companyId: string;
+  /** Entreprise de la plateforme (vide pour une campagne d'annonceur externe) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  companyId: string | null;
+
+  /** INTERNAL : entreprise de la plateforme ; EXTERNAL : annonceur externe */
+  @Column({ type: 'varchar', length: 10, default: 'INTERNAL' })
+  source: string;
+
+  /** Annonceur externe (campagnes EXTERNAL) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  advertiserId?: string | null;
+
+  /** Montant du contrat en USD (campagnes EXTERNAL) */
+  @Column({ type: 'decimal', precision: 14, scale: 2, nullable: true, transformer: { to: (v: any) => v, from: (v: any) => (v === null || v === undefined ? null : Number(v)) } })
+  contractAmount?: number | null;
+
+  /** Jeton du lien de rapport envoyé à l'annonceur externe */
+  @Column({ type: 'varchar', length: 64, nullable: true, unique: true })
+  reportToken?: string | null;
 
   @Column({ type: 'varchar', length: 36, nullable: true })
   createdById?: string | null;

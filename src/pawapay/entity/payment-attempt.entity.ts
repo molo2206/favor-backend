@@ -15,6 +15,7 @@ export enum PaymentAttemptType {
   RIDE = 'RIDE', // course taxi
   CLASSIFIED = 'CLASSIFIED', // petite annonce
   ADS = 'ADS', // ✅ campagne publicitaire (Favor Ads)
+  REQUISITION = 'REQUISITION', // ✅ réquisition d'un client (offre acceptée)
   DIRECT = 'DIRECT', // appel direct de la route /pawapay/deposit
 }
 

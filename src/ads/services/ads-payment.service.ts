@@ -72,6 +72,7 @@ export class AdsPaymentService {
     await this.userPaymentMethods.applyTo(dto as any, user.id, lang, { allowed: ['MOBILE_MONEY', 'FPAY'] });
     const campaign = await this.m.findOne(AdCampaign, { where: { id: campaignId } });
     if (!campaign) throw new NotFoundException(this.common.t('ads.campaign_not_found', lang));
+    if (campaign.source === 'EXTERNAL' || !campaign.companyId) throw new BadRequestException(this.common.t('ads.not_payable', lang, { status: campaign.status }));
     if (!(await this.common.canManageCompany(user, campaign.companyId))) throw new ForbiddenException(this.common.t('ads.company_forbidden', lang));
     if (!AD_PAYABLE_STATUSES.includes(campaign.status)) throw new BadRequestException(this.common.t('ads.not_payable', lang, { status: campaign.status }));
 
@@ -80,7 +81,7 @@ export class AdsPaymentService {
     if (settled) return settled;
 
     // Le forfait doit toujours être proposé à cette entreprise
-    const company = await this.common.resolveCompany(user, lang, campaign.companyId);
+    const company = await this.common.resolveCompany(user, lang, campaign.companyId ?? undefined);
     const plans = await this.campaigns.resolvePlans(company, campaign.format, campaign.placement, campaign.categoryId);
     const plan = plans.find((p) => p.id === campaign.planId);
     if (!plan) throw new BadRequestException(this.common.t('ads.plan_not_available', lang));
@@ -236,7 +237,7 @@ export class AdsPaymentService {
   // ============================================================
   async checkStatus(paymentId: string, user: UserEntity, lang: string) {
     const payment = await this.m.findOne(AdPayment, { where: { id: paymentId } });
-    if (!payment || (payment.userId !== user.id && !this.common.isAdmin(user) && !(await this.common.canManageCompany(user, payment.companyId)))) {
+    if (!payment || (payment.userId !== user.id && !this.common.isAdmin(user) && !(payment.companyId && (await this.common.canManageCompany(user, payment.companyId))))) {
       throw new NotFoundException(this.common.t('ads.payment_not_found', lang));
     }
     if (this.isTracked(payment)) await this.refreshPending(payment, lang);

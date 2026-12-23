@@ -45,3 +45,17 @@ export enum AdPaymentStatus {
 export const AD_PAYABLE_STATUSES = [AdCampaignStatus.DRAFT];
 /** Statuts pendant lesquels la campagne est diffusée */
 export const AD_SERVING_STATUSES = [AdCampaignStatus.ACTIVE];
+
+/** Origine d'une campagne */
+export enum AdSource {
+  INTERNAL = 'INTERNAL', // entreprise de la plateforme (forfait payé en ligne, validation admin)
+  EXTERNAL = 'EXTERNAL', // annonceur externe (créée par l'admin, contrat, paiements enregistrés à la main)
+}
+
+/** Mode de paiement d'un annonceur externe (enregistré par l'admin) */
+export enum AdExternalPaymentMethod {
+  CASH = 'CASH',
+  BANK_TRANSFER = 'BANK_TRANSFER',
+  MOBILE_MONEY = 'MOBILE_MONEY',
+  OTHER = 'OTHER',
+}

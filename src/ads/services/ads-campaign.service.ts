@@ -149,7 +149,8 @@ export class AdsCampaignService {
 
   private async findOwned(id: string, user: UserEntity, lang: string) {
     const campaign = await this.m.findOne(AdCampaign, { where: { id } });
-    if (!campaign) throw new NotFoundException(this.common.t('ads.campaign_not_found', lang));
+    // Les campagnes d'annonceurs externes se gèrent uniquement par /ads/admin/external-campaigns
+    if (!campaign || campaign.source === 'EXTERNAL' || !campaign.companyId) throw new NotFoundException(this.common.t('ads.campaign_not_found', lang));
     if (!(await this.common.canManageCompany(user, campaign.companyId))) throw new ForbiddenException(this.common.t('ads.company_forbidden', lang));
     return campaign;
   }
@@ -205,7 +206,7 @@ export class AdsCampaignService {
   async update(id: string, dto: UpdateAdCampaignDto, file: Express.Multer.File | undefined, user: UserEntity, lang: string) {
     const campaign = await this.findOwned(id, user, lang);
     if (!EDITABLE_STATUSES.includes(campaign.status)) throw new BadRequestException(this.common.t('ads.campaign_not_editable', lang));
-    const company = await this.common.resolveCompany(user, lang, campaign.companyId);
+    const company = await this.common.resolveCompany(user, lang, campaign.companyId ?? undefined);
 
     // Le format et le forfait ne changent plus une fois payé
     const paid = campaign.status !== AdCampaignStatus.DRAFT;

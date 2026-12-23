@@ -212,6 +212,9 @@ export class AdminAdCampaignsQueryDto extends MyAdCampaignsQueryDto {
 
   @IsOptional() @IsUUID()
   cityId?: string;
+  /** INTERNAL (entreprises) ou EXTERNAL (annonceurs externes) */
+  @IsOptional() @IsString()
+  source?: string;
 }
 
 export class RejectAdCampaignDto {

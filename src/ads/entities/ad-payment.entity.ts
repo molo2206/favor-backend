@@ -15,8 +15,13 @@ export class AdPayment {
   @Column({ type: 'varchar', length: 36 })
   campaignId: string;
 
-  @Column({ type: 'varchar', length: 36 })
-  companyId: string;
+  /** Entreprise de la plateforme (vide pour un annonceur externe) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  companyId: string | null;
+
+  /** Annonceur externe (paiements des campagnes EXTERNAL) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  advertiserId?: string | null;
 
   @Column({ type: 'varchar', length: 36, nullable: true })
   userId?: string | null;
