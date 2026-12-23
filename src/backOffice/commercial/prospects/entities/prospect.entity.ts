@@ -74,6 +74,10 @@ export class ProspectEntity {
     @Column({ nullable: true })
     productInterest?: string;
 
+    /** ✅ Cible de recherche (saisie libre à l'enregistrement du prospect) */
+    @Column({ type: 'varchar', length: 255, nullable: true })
+    searchTarget?: string | null;
+
     @Column({ type: 'decimal', precision: 15, scale: 2, nullable: true })
     estimatedBudget?: number;
 

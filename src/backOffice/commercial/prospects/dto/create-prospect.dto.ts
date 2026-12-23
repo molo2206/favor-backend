@@ -23,6 +23,8 @@ export class CreateProspectDto {
     @IsOptional() @IsString() source?: string;
     @IsOptional() @IsString() identifiedNeed?: string;
     @IsOptional() @IsString() productInterest?: string;
+    /** Cible de recherche (texte libre, facultatif) */
+    @IsOptional() @IsString() @MaxLength(255) searchTarget?: string;
     @IsOptional() @Type(() => Number) @IsNumber() estimatedBudget?: number;
     @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) conversionProbability?: number;
     @IsOptional() @IsEnum(ProspectStatus) status?: ProspectStatus;

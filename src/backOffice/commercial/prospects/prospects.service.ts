@@ -453,6 +453,7 @@ export class ProspectsService {
             languages: this.cleanLanguages(dto.languages),
             identifiedNeed: dto.identifiedNeed?.trim(),
             productInterest: dto.productInterest?.trim(),
+            searchTarget: dto.searchTarget?.trim() || null,
             estimatedBudget: dto.estimatedBudget,
             conversionProbability: dto.conversionProbability,
             status,
@@ -648,6 +649,7 @@ export class ProspectsService {
             ...(dto.fullName !== undefined && { fullName: dto.fullName.trim() }),
             ...(dto.email !== undefined && { email: dto.email?.toLowerCase().trim() }),
         });
+        if (dto.searchTarget !== undefined) prospect.searchTarget = dto.searchTarget?.trim() || null;
 
         // Pays / ville
         if (countryId !== undefined || cityId !== undefined) {
