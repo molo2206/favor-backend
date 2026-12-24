@@ -443,8 +443,7 @@ export class UsersController {
    */
   @UseGuards(AuthentificationGuard)
   @Get('search/by-phone')
-  async searchByPhone(@Query('phone') phone: string, @Req() req: Request) {
-    const user = (req as any).user as UserEntity;
+  async searchByPhone(@Query('phone') phone: string, @CurrentUser() user: UserEntity) {
     const admin = [UserRole.ADMIN, UserRole.SUPER_ADMIN].includes((user as any)?.role);
     if (!admin && !(await this.permissionHelper.hasPermissionOnResource(user, 'SHIPMENTS', 'canUpdate').catch(() => false))) {
       throw new ForbiddenException("Recherche réservée à Help et aux agents qui peuvent modifier les shipments.");
