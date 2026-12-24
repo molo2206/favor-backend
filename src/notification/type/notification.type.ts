@@ -37,6 +37,7 @@ export enum NotificationType {
   WISHLIST = 'wishlist',
   WISHLIST_REMINDER = 'wishlist_reminder',
   PROMOTION = 'promotion',
+  HOLIDAY_GREETING = 'holiday_greeting', // ✅ messages de fêtes (Noël, Nouvel An…)
   NEWSLETTER = 'newsletter',
   TRIP_REMINDER = 'trip_reminder',
   TRIP_UPDATED = 'trip_updated',

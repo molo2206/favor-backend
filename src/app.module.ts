@@ -104,6 +104,7 @@ import { CronModule } from './cron/cron.module';
 import { NotificationIntelligenceModule } from './notification/notification-intelligence.module';
 import { MealsModule } from './voyage/meal/meals.module';
 import { ScheduleModule } from '@nestjs/schedule';
+import { HolidayGreetingsModule } from './holiday-greetings/holiday-greetings.module';
 import { I18nModule } from './libs/common/src';
 import { FpayModule } from './fpay/fpay.module';
 import { ExchangeRateModule } from './Exchange/exchange-rate.module';
@@ -145,6 +146,7 @@ import { MessageLogModule } from './message-log/message-log.module';
       ignoreEnvFile: true,
     }),
     ScheduleModule.forRoot(),
+    HolidayGreetingsModule, // ✅ messages de fêtes automatiques
     WhatsAppModule, // 📲 WhatsApp global (notifications, SMS, mails, auth…)
     MessageLogModule, // 📜 Registre des SMS sortants
     AgencyModule, // 🏢 Billetterie + Transfert d'argent + clients/prospects agence
