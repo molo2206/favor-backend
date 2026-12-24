@@ -270,6 +270,26 @@ export class Shipment {
   @Column({ type: 'boolean', default: false })
   isPaid: boolean;
 
+  // ==========================================================================
+  // ✅ PAIEMENTS PARTIELS de l'expédition (montant dû = shippingPrice, devise du shipment)
+  //    Détail des versements : table shipment_payments
+  // ==========================================================================
+  /** Qui a créé le shipment (back-office) : c'est lui qui encaisse les versements partiels */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  createdById?: string | null;
+
+  /** Total déjà payé (versements confirmés) */
+  @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
+  amountPaid: number;
+
+  /** Reste à payer (shippingPrice - amountPaid) */
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  balanceDue?: number | null;
+
+  /** UNPAID | PARTIAL | PAID */
+  @Column({ type: 'varchar', length: 10, default: 'UNPAID' })
+  paymentStatus: string;
+
   @OneToMany(() => LtaShipmentEntity, (ltaShipment) => ltaShipment.shipment)
   ltaShipments: LtaShipmentEntity[];
 

@@ -8820,4 +8820,86 @@ export class UsersService {
       },
     };
   }
+
+  /**
+   * 📞 Recherche d'utilisateurs par numéro de téléphone (Help).
+   *  - Le numéro est comparé sur ses chiffres seulement (espaces, +, tirets ignorés ; 00 en tête = +).
+   *  - RDC : +243 990 000 000, 0990000000, 990000000 se retrouvent ; autres pays : 9 derniers chiffres.
+   *  - Bénin : nouveau format 10 chiffres (01 + 8) ET ancien format 8 chiffres se retrouvent l'un l'autre :
+   *      +229 01 97 00 00 00, 0197000000, +229 97 00 00 00, 97000000.
+   *  - Les correspondances exactes d'abord ; 10 résultats au plus ; peu de champs.
+   */
+  private phoneVariants(phone: string): { digits: string; exact: string[]; suffixes: string[] } {
+    const digits = String(phone || '').replace(/\D/g, '').replace(/^00/, '');
+    const exact = new Set<string>();
+    const suffixes = new Set<string>();
+    // Bénin : on cherche les formes COMPLÈTES (avec ou sans 229), pour ne pas toucher un numéro d'un autre pays
+    const benin = (national: string) => {
+      let n8: string | null = null;
+      if (national.length === 10 && national.startsWith('01')) n8 = national.slice(2);
+      else if (national.length === 8) n8 = national;
+      if (!n8) return false;
+      for (const n of [`01${n8}`, n8]) {
+        exact.add(n);
+        exact.add(`229${n}`);
+      }
+      return true;
+    };
+    // RDC : 243 + 9 chiffres, 0 + 9 chiffres, ou 9 chiffres — formes complètes aussi
+    const rdc = (national: string) => {
+      if (national.length !== 9) return false;
+      for (const n of [national, `0${national}`, `243${national}`]) exact.add(n);
+      return true;
+    };
+    let done = false;
+    if (digits.startsWith('229')) done = benin(digits.slice(3));
+    else if (digits.startsWith('243')) done = rdc(digits.slice(3));
+    else if ((digits.length === 10 && digits.startsWith('01')) || digits.length === 8) done = benin(digits);
+    else if (digits.length === 10 && digits.startsWith('0')) done = rdc(digits.slice(1));
+    else if (digits.length === 9) done = rdc(digits);
+    // Autres pays : 9 derniers chiffres
+    if (!done && digits.length >= 9) suffixes.add(digits.slice(-9));
+    return { digits, exact: [...exact], suffixes: [...suffixes] };
+  }
+
+  async searchByPhone(phone: string) {
+    const { digits, exact, suffixes } = this.phoneVariants(phone);
+    if (digits.length < 8 || (!exact.length && !suffixes.length)) {
+      throw new BadRequestException('Indiquez le numéro de téléphone complet (au moins 8 chiffres).');
+    }
+    const norm = "REGEXP_REPLACE(REGEXP_REPLACE(phone, '[^0-9]', ''), '^00', '')";
+    const conds: string[] = [];
+    const params: any[] = [];
+    if (exact.length) {
+      conds.push(`${norm} IN (${exact.map(() => '?').join(',')})`);
+      params.push(...exact);
+    }
+    for (const x of suffixes) {
+      conds.push(`${norm} LIKE ?`);
+      params.push(`%${x}`);
+    }
+    const rows = await this.usersRepository.query(
+      `SELECT id, fullName, phone, email, role, isActive, createdAt
+         FROM users
+        WHERE phone IS NOT NULL AND (${conds.join(' OR ')})
+        ORDER BY (${norm} = ?) DESC, createdAt DESC
+        LIMIT 10`,
+      [...params, digits],
+    );
+    const data = rows.map((u: any) => ({
+      id: u.id,
+      fullName: u.fullName ?? null,
+      phone: u.phone ?? null,
+      email: u.email ?? null,
+      role: u.role ?? null,
+      isActive: u.isActive === undefined ? null : !!Number(u.isActive),
+      createdAt: u.createdAt ?? null,
+      exactMatch: String(u.phone || '').replace(/\D/g, '').replace(/^00/, '') === digits,
+    }));
+    return {
+      message: data.length ? `${data.length} utilisateur(s) trouvé(s).` : 'Aucun utilisateur avec ce numéro.',
+      data,
+    };
+  }
+
 }

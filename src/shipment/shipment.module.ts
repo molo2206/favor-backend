@@ -46,6 +46,9 @@ import { SmsModule } from 'src/users/utility/sms/sms.module';
 import { PickupTariffModule } from 'src/pickup-tariff/pickup-tariff.module';
 import { OrderModule } from 'src/order/order.module'; // ✅ livreurs par branche/ville
 
+import { ShipmentPaymentsService } from './shipment-payments.service';
+import { ShipmentPaymentsController } from './shipment-payments.controller';
+
 @Module({
   imports: [
     HttpModule.register({
@@ -95,12 +98,14 @@ import { OrderModule } from 'src/order/order.module'; // ✅ livreurs par branch
     BranchStockModule, // ✅ sortie de stock automatique au retrait par PIN
   ],
   controllers: [
+    ShipmentPaymentsController, // ✅ paiements partiels (avant ShipmentController : routes plus précises)
     ShipmentController,
     TypeTransportController,
     ShipmentTrackingController,
   ],
   providers: [
     ShipmentService,
+    ShipmentPaymentsService,
     TypeTransportService,
     ShipmentTrackingService,
     SmsHelper,
@@ -113,4 +118,4 @@ import { OrderModule } from 'src/order/order.module'; // ✅ livreurs par branch
   ],
   exports: [ShipmentService, TypeTransportService, ShipmentTrackingService],
 })
-export class ShipmentModule { }
+export class ShipmentModule { }

@@ -433,6 +433,14 @@ export class UsersController {
     return this.usersService.verifyOtp(dto.email, dto.otpCode, lang);
   }
 
+  /** 📞 Chercher un utilisateur à partir de son téléphone (Help : ADMIN / SUPER_ADMIN) — GET /users/search/by-phone?phone=+243990000000 */
+  @UseGuards(AuthentificationGuard, AuthorizeGuard)
+  @AuthorizeRoles([UserRole.ADMIN, UserRole.SUPER_ADMIN])
+  @Get('search/by-phone')
+  async searchByPhone(@Query('phone') phone: string) {
+    return this.usersService.searchByPhone(phone);
+  }
+
   @UseGuards(AuthentificationGuard, AuthorizeGuard)
   @AuthorizeRoles(UserRole.ADMIN)
   @Get('all')

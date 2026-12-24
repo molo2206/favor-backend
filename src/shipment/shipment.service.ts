@@ -67,6 +67,9 @@ import { WhatsAppTemplateService } from 'src/notification/whatsapp/whatsapp-temp
 import { PaymentAttemptType } from 'src/pawapay/entity/payment-attempt.entity';
 import { PawapayService as PawapayServiceStatic } from 'src/pawapay/pawapay.service';
 
+/** ✅ La fidélité n'est jamais conditionnée par un paiement : elle est payée à la création du shipment, pas au ramassage ni à l'encaissement. */
+const LOYALTY_ON_PAYMENT = false;
+
 @Injectable()
 export class ShipmentService {
   constructor(
@@ -866,6 +869,21 @@ export class ShipmentService {
           id: trackingNumber,
         }),
       );
+    }
+
+    // ✅ Versements de l'expédition (paiements partiels) : affichés sur la facture
+    try {
+      (shipment as any).partialPayments = await this.dataSource.query(
+        `SELECT sp.reference, sp.amount, sp.currency, sp.method, sp.provider, sp.transactionReference, sp.paidAt, sp.createdAt,
+                COALESCE(b.name, sp.branchName) AS branchName, c.name AS branchCity
+           FROM shipment_payments sp
+           LEFT JOIN branches b ON b.id = sp.branchId
+           LEFT JOIN cities c ON c.id = b.cityId
+          WHERE sp.shipmentId = ? AND sp.status = 'SUCCESS' ORDER BY COALESCE(sp.paidAt, sp.createdAt) ASC`,
+        [shipment.id],
+      );
+    } catch {
+      (shipment as any).partialPayments = [];
     }
 
     // ============================================================
@@ -1679,6 +1697,9 @@ export class ShipmentService {
     shipment.paymentMethod = paymentMethod;
     shipment.isPaid = isPaid ?? false;
     shipment.paid = isPaid ?? false;
+    // ✅ Qui a créé le shipment : c'est lui qui encaisse les versements partiels
+    (shipment as any).createdById = currentUser.id;
+    (shipment as any).paymentStatus = isPaid ? 'PAID' : 'UNPAID';
 
     // ============================================================
     // ÉTAPE 1 : CLIENT via clientPhone
@@ -2669,6 +2690,12 @@ export class ShipmentService {
 
       shipment.isPaid = paidValue;
       shipment.paid = paidValue;
+      if (paidValue) {
+        (shipment as any).paymentStatus = 'PAID';
+        (shipment as any).balanceDue = 0;
+      } else if (!(Number((shipment as any).amountPaid || 0) > 0)) {
+        (shipment as any).paymentStatus = 'UNPAID';
+      }
       console.log(`💰 [Shipment] isPaid/paid mis à jour → ${paidValue} (booléen ${typeof paidValue})`);
     }
 
@@ -3339,6 +3366,20 @@ export class ShipmentService {
       ],
     });
     if (!shipment) throw new NotFoundException(await this.i18n.translate('shipment.error.not_found', lang, { id }));
+    // ✅ Facture (page publique) : versements de l'expédition, sans preuve ni encaisseur
+    try {
+      (shipment as any).partialPayments = await this.dataSource.query(
+        `SELECT sp.reference, sp.amount, sp.currency, sp.method, sp.provider, sp.transactionReference, sp.paidAt, sp.createdAt,
+                COALESCE(b.name, sp.branchName) AS branchName, c.name AS branchCity
+           FROM shipment_payments sp
+           LEFT JOIN branches b ON b.id = sp.branchId
+           LEFT JOIN cities c ON c.id = b.cityId
+          WHERE sp.shipmentId = ? AND sp.status = 'SUCCESS' ORDER BY COALESCE(sp.paidAt, sp.createdAt) ASC`,
+        [shipment.id],
+      );
+    } catch {
+      (shipment as any).partialPayments = [];
+    }
     return shipment;
   }
   async update(
@@ -3446,6 +3487,10 @@ export class ShipmentService {
     if (!shipment) throw new NotFoundException(await this.i18n.translate('shipment.error.not_found', lang, { id: shipmentId }));
     if (shipment.paid) {
       throw new BadRequestException(await this.i18n.translate('shipment.error.already_paid', lang));
+    }
+    if (Number((shipment as any).amountPaid || 0) > 0) {
+      const rest = Math.round((Number(shipment.shippingPrice) - Number((shipment as any).amountPaid || 0)) * 100) / 100;
+      throw new BadRequestException(`Des versements partiels existent déjà : il reste ${rest} ${shipment.currency || 'USD'} à payer, à encaisser avec les versements du shipment.`);
     }
 
     const user_active = await this.userRepo.findOne({ where: { id: user.id } });
@@ -3616,157 +3661,160 @@ export class ShipmentService {
       }
     }
 
-    // ============================================
-    // 🆕 FIDÉLITÉ - RÉCUPÉRATION DE L'ENTREPRISE ET POURCENTAGES
-    // ============================================
-    let loyaltyFeePercentage = 0;
-    let loyaltyCode = shipment.loyaltyCode || undefined;
-    let loyaltyCodeFournisseur = shipment.loyaltyCodeFournisseur || undefined;
+    // ✅ Fidélité : JAMAIS liée à un paiement — elle est payée à la création du shipment (createByAdmin)
+    if (LOYALTY_ON_PAYMENT) {
+      // ============================================
+      // 🆕 FIDÉLITÉ - RÉCUPÉRATION DE L'ENTREPRISE ET POURCENTAGES
+      // ============================================
+      let loyaltyFeePercentage = 0;
+      let loyaltyCode = shipment.loyaltyCode || undefined;
+      let loyaltyCodeFournisseur = shipment.loyaltyCodeFournisseur || undefined;
 
-    // Récupérer la company
-    let mainCompany: CompanyEntity | null = shipment.shippingCompany || null;
+      // Récupérer la company
+      let mainCompany: CompanyEntity | null = shipment.shippingCompany || null;
 
-    if (!mainCompany && shipment.pickupCompany) {
-      mainCompany = shipment.pickupCompany;
-    } else if (!mainCompany && shipment.deliveryCompany) {
-      mainCompany = shipment.deliveryCompany;
-    }
+      if (!mainCompany && shipment.pickupCompany) {
+        mainCompany = shipment.pickupCompany;
+      } else if (!mainCompany && shipment.deliveryCompany) {
+        mainCompany = shipment.deliveryCompany;
+      }
 
-    if (!mainCompany && shipment.user?.activeCompanyId) {
-      mainCompany = await this.companyRepo.findOne({
-        where: { id: shipment.user.activeCompanyId },
-      });
-    }
+      if (!mainCompany && shipment.user?.activeCompanyId) {
+        mainCompany = await this.companyRepo.findOne({
+          where: { id: shipment.user.activeCompanyId },
+        });
+      }
 
-    console.log('[Fidelity] ðŸ” Company trouvée:', mainCompany?.id || 'Non trouvée');
+      console.log('[Fidelity] ðŸ” Company trouvée:', mainCompany?.id || 'Non trouvée');
 
-    // Récupérer les paramètres de la company
-    if (mainCompany) {
-      const companySettings = await this.companySettingsRepo.findOne({
-        where: { companyId: mainCompany.id },
-      });
+      // Récupérer les paramètres de la company
+      if (mainCompany) {
+        const companySettings = await this.companySettingsRepo.findOne({
+          where: { companyId: mainCompany.id },
+        });
 
-      if (companySettings) {
-        loyaltyFeePercentage = 0; // loyaltyFeeFixed retiré du calcul
-        console.log('[Fidelity] ðŸ” Pourcentage récupéré:', loyaltyFeePercentage);
+        if (companySettings) {
+          loyaltyFeePercentage = 0; // loyaltyFeeFixed retiré du calcul
+          console.log('[Fidelity] ðŸ” Pourcentage récupéré:', loyaltyFeePercentage);
+        } else {
+          loyaltyFeePercentage = 5.00;
+          console.log('[Fidelity] â ï¸ Aucun paramètre, utilisation de 5% par défaut');
+        }
       } else {
         loyaltyFeePercentage = 5.00;
-        console.log('[Fidelity] â ï¸ Aucun paramètre, utilisation de 5% par défaut');
+        console.log('[Fidelity] â ï¸ Aucune company, utilisation de 5% par défaut');
       }
-    } else {
-      loyaltyFeePercentage = 5.00;
-      console.log('[Fidelity] â ï¸ Aucune company, utilisation de 5% par défaut');
-    }
 
-    // ============================================
-    // 🆕 CALCUL DES FRAIS (50% CLIENT / 50% FOURNISSEUR)
-    // ============================================
-    // ✅ Fidélité = clientTotal / supplierTotal (sans loyaltyFeeFixed)
-    const loyaltyFeeClient = Number(Number(shipment.clientTotal ?? 0).toFixed(2));
-    const loyaltyFeeFournisseur = Number(Number(shipment.supplierTotal ?? 0).toFixed(2));
+      // ============================================
+      // 🆕 CALCUL DES FRAIS (50% CLIENT / 50% FOURNISSEUR)
+      // ============================================
+      // ✅ Fidélité = clientTotal / supplierTotal (sans loyaltyFeeFixed)
+      const loyaltyFeeClient = Number(Number(shipment.clientTotal ?? 0).toFixed(2));
+      const loyaltyFeeFournisseur = Number(Number(shipment.supplierTotal ?? 0).toFixed(2));
 
-    console.log('[Fidelity] ðŸ” Répartition des frais:', {
-      loyaltyFeeClient,
-      loyaltyFeeFournisseur,
-    });
-
-    // ============================================
-    // 🆕 PAIEMENT AU CLIENT (EXPÉDITEUR) - 50%
-    // ============================================
-    if ((false as boolean) && loyaltyCode && loyaltyFeeClient > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
-      const userLoyalty = await this.userLoyaltyRepo.findOne({
-        where: { loyaltyCode: loyaltyCode, isActive: true },
-        relations: ['user'],
+      console.log('[Fidelity] ðŸ” Répartition des frais:', {
+        loyaltyFeeClient,
+        loyaltyFeeFournisseur,
       });
 
-      if (userLoyalty) {
-        const recipientUser = userLoyalty.user;
+      // ============================================
+      // 🆕 PAIEMENT AU CLIENT (EXPÉDITEUR) - 50%
+      // ============================================
+      if ((false as boolean) && loyaltyCode && loyaltyFeeClient > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
+        const userLoyalty = await this.userLoyaltyRepo.findOne({
+          where: { loyaltyCode: loyaltyCode, isActive: true },
+          relations: ['user'],
+        });
 
-        if (recipientUser?.userIdFpay) {
-          const fpayData = {
-            userId: recipientUser.userIdFpay,
-            amount: loyaltyFeeClient,
-            description: `Frais de fidélité pour le colis ${shipment.trackingNumber}`,
-            currency: shipment.currency || 'USD',
-            countryCode: 'CD',
-          };
+        if (userLoyalty) {
+          const recipientUser = userLoyalty.user;
 
-          console.log('[Fidelity] 📤 Envoi FPAY au client:', fpayData);
+          if (recipientUser?.userIdFpay) {
+            const fpayData = {
+              userId: recipientUser.userIdFpay,
+              amount: loyaltyFeeClient,
+              description: `Frais de fidélité pour le colis ${shipment.trackingNumber}`,
+              currency: shipment.currency || 'USD',
+              countryCode: 'CD',
+            };
 
-          try {
-            const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, user_active);
+            console.log('[Fidelity] 📤 Envoi FPAY au client:', fpayData);
 
-            if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
-              const loyaltyHistory = this.loyaltyHistoryRepo.create({
-                userId: recipientUser.id,
-                loyaltyId: userLoyalty.id,
-                points: Math.round(loyaltyFeeClient * 100),
-                pointsBefore: userLoyalty.pointsBalance,
-                pointsAfter: userLoyalty.pointsBalance + Math.round(loyaltyFeeClient * 100),
-                transactionType: LoyaltyTransactionType.EARN,
-                sourceType: LoyaltySourceType.SHIPMENT,
-                sourceId: shipment.id,
-                description: `Frais de fidélité pour l'expédition ${shipment.trackingNumber}`,
-                expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-                isExpired: false,
-              });
-              await this.loyaltyHistoryRepo.save(loyaltyHistory);
+            try {
+              const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, user_active);
 
-              console.log(`[Fidelity] ✅ ${loyaltyFeeClient} USD envoyé au client (50%) ${recipientUser.id}`);
+              if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
+                const loyaltyHistory = this.loyaltyHistoryRepo.create({
+                  userId: recipientUser.id,
+                  loyaltyId: userLoyalty.id,
+                  points: Math.round(loyaltyFeeClient * 100),
+                  pointsBefore: userLoyalty.pointsBalance,
+                  pointsAfter: userLoyalty.pointsBalance + Math.round(loyaltyFeeClient * 100),
+                  transactionType: LoyaltyTransactionType.EARN,
+                  sourceType: LoyaltySourceType.SHIPMENT,
+                  sourceId: shipment.id,
+                  description: `Frais de fidélité pour l'expédition ${shipment.trackingNumber}`,
+                  expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+                  isExpired: false,
+                });
+                await this.loyaltyHistoryRepo.save(loyaltyHistory);
+
+                console.log(`[Fidelity] ✅ ${loyaltyFeeClient} USD envoyé au client (50%) ${recipientUser.id}`);
+              }
+            } catch (error) {
+              console.error('[Fidelity] âŒ Erreur envoi FPAY client:', error.message);
             }
-          } catch (error) {
-            console.error('[Fidelity] âŒ Erreur envoi FPAY client:', error.message);
           }
         }
       }
-    }
 
-    // ============================================
-    // 🆕 PAIEMENT AU FOURNISSEUR - 50%
-    // ============================================
-    if ((false as boolean) && loyaltyCodeFournisseur && loyaltyFeeFournisseur > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
-      const fournisseurLoyalty = await this.userLoyaltyRepo.findOne({
-        where: { loyaltyCode: loyaltyCodeFournisseur, isActive: true },
-        relations: ['user'],
-      });
+      // ============================================
+      // 🆕 PAIEMENT AU FOURNISSEUR - 50%
+      // ============================================
+      if ((false as boolean) && loyaltyCodeFournisseur && loyaltyFeeFournisseur > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
+        const fournisseurLoyalty = await this.userLoyaltyRepo.findOne({
+          where: { loyaltyCode: loyaltyCodeFournisseur, isActive: true },
+          relations: ['user'],
+        });
 
-      if (fournisseurLoyalty) {
-        const recipientUser = fournisseurLoyalty.user;
+        if (fournisseurLoyalty) {
+          const recipientUser = fournisseurLoyalty.user;
 
-        if (recipientUser?.userIdFpay) {
-          const fpayData = {
-            userId: recipientUser.userIdFpay,
-            amount: loyaltyFeeFournisseur,
-            description: `Frais de fidélité fournisseur pour le colis ${shipment.trackingNumber}`,
-            currency: shipment.currency || 'USD',
-            countryCode: 'CD',
-          };
+          if (recipientUser?.userIdFpay) {
+            const fpayData = {
+              userId: recipientUser.userIdFpay,
+              amount: loyaltyFeeFournisseur,
+              description: `Frais de fidélité fournisseur pour le colis ${shipment.trackingNumber}`,
+              currency: shipment.currency || 'USD',
+              countryCode: 'CD',
+            };
 
-          console.log('[Fidelity] 📤 Envoi FPAY au fournisseur:', fpayData);
+            console.log('[Fidelity] 📤 Envoi FPAY au fournisseur:', fpayData);
 
-          try {
-            const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, user_active);
+            try {
+              const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, user_active);
 
-            if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
-              const loyaltyHistory = this.loyaltyHistoryRepo.create({
-                userId: recipientUser.id,
-                loyaltyId: fournisseurLoyalty.id,
-                points: Math.round(loyaltyFeeFournisseur * 100),
-                pointsBefore: fournisseurLoyalty.pointsBalance,
-                pointsAfter: fournisseurLoyalty.pointsBalance + Math.round(loyaltyFeeFournisseur * 100),
-                transactionType: LoyaltyTransactionType.EARN,
-                sourceType: LoyaltySourceType.SHIPMENT,
-                sourceId: shipment.id,
-                description: `Frais de fidélité fournisseur pour l'expédition ${shipment.trackingNumber}`,
-                expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-                isExpired: false,
-              });
-              await this.loyaltyHistoryRepo.save(loyaltyHistory);
+              if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
+                const loyaltyHistory = this.loyaltyHistoryRepo.create({
+                  userId: recipientUser.id,
+                  loyaltyId: fournisseurLoyalty.id,
+                  points: Math.round(loyaltyFeeFournisseur * 100),
+                  pointsBefore: fournisseurLoyalty.pointsBalance,
+                  pointsAfter: fournisseurLoyalty.pointsBalance + Math.round(loyaltyFeeFournisseur * 100),
+                  transactionType: LoyaltyTransactionType.EARN,
+                  sourceType: LoyaltySourceType.SHIPMENT,
+                  sourceId: shipment.id,
+                  description: `Frais de fidélité fournisseur pour l'expédition ${shipment.trackingNumber}`,
+                  expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+                  isExpired: false,
+                });
+                await this.loyaltyHistoryRepo.save(loyaltyHistory);
 
-              console.log(`[Fidelity] ✅ ${loyaltyFeeFournisseur} USD envoyé au fournisseur (50%) ${recipientUser.id}`);
+                console.log(`[Fidelity] ✅ ${loyaltyFeeFournisseur} USD envoyé au fournisseur (50%) ${recipientUser.id}`);
+              }
+            } catch (error) {
+              console.error('[Fidelity] âŒ Erreur envoi FPAY fournisseur:', error.message);
             }
-          } catch (error) {
-            console.error('[Fidelity] âŒ Erreur envoi FPAY fournisseur:', error.message);
           }
         }
       }
@@ -3782,6 +3830,9 @@ export class ShipmentService {
     if (deliveryPrice !== undefined) shipment.deliveryPrice = deliveryPrice;
     const now = new Date();
     shipment.paid = true;
+    (shipment as any).amountPaid = Number(shipment.shippingPrice || amount || 0);
+    (shipment as any).balanceDue = 0;
+    (shipment as any).paymentStatus = 'PAID';
     shipment.pin = GeneratePin.generate();
     shipment.collectedAt = now;
     const operationReference = this.generateOperationReference();
@@ -3865,169 +3916,199 @@ export class ShipmentService {
     if (shipment.shippingPrice === null || shipment.shippingPrice === undefined) {
       throw new BadRequestException(await this.i18n.translate('shipment.error.no_price', lang));
     }
+    if (Number((shipment as any).amountPaid || 0) > 0) {
+      const rest = Math.round((Number(shipment.shippingPrice) - Number((shipment as any).amountPaid || 0)) * 100) / 100;
+      throw new BadRequestException(`Des versements partiels existent déjà : encaissez le reste (${rest} ${shipment.currency || 'USD'}) avec les versements du shipment.`);
+    }
     if (shipment.shippingPrice !== amount) {
       throw new BadRequestException(await this.i18n.translate('shipment.error.amount_mismatch', lang, { amount, expected: shipment.shippingPrice }));
     }
 
-    // ============================================
-    // 🆕 RÉCUPÉRATION DE L'ENTREPRISE ET DE SES POURCENTAGES
-    // ============================================
-    let loyaltyFeePercentage = 0;
+    return this.completeShipmentCollection(shipment.id, userActive, amount, lang, { recordOperation: true, operationReference });
+  }
 
-    // 1ï¸âƒ£ Récupérer la company
-    let mainCompany: CompanyEntity | null = shipment.shippingCompany || null;
-
-    if (!mainCompany && shipment.pickupCompany) {
-      mainCompany = shipment.pickupCompany;
-    } else if (!mainCompany && shipment.deliveryCompany) {
-      mainCompany = shipment.deliveryCompany;
-    }
-
-    if (!mainCompany && shipment.user?.activeCompanyId) {
-      mainCompany = await this.companyRepo.findOne({
-        where: { id: shipment.user.activeCompanyId },
-      });
-    }
-
-    console.log('[Fidelity] ðŸ” Company trouvée:', mainCompany?.id || 'Non trouvée');
-
-    // 2ï¸âƒ£ Récupérer les paramètres de la company
-    if (mainCompany) {
-      const companySettings = await this.companySettingsRepo.findOne({
-        where: { companyId: mainCompany.id },
-      });
-
-      if (companySettings) {
-        // ✅ Récupérer le pourcentage total (5%)
-        loyaltyFeePercentage = 0; // loyaltyFeeFixed retiré du calcul
-        console.log('[Fidelity] ðŸ” Pourcentage total récupéré:', loyaltyFeePercentage);
-      } else {
-        // Fallback si pas de paramètres
-        loyaltyFeePercentage = 5.00;
-        console.log('[Fidelity] â ï¸ Aucun paramètre trouvé, utilisation de 5% par défaut');
-      }
-    } else {
-      // Fallback si pas de company
-      loyaltyFeePercentage = 5.00;
-      console.log('[Fidelity] â ï¸ Aucune company trouvée, utilisation de 5% par défaut');
-    }
-
-    // ============================================
-    // 🆕 CALCUL DES FRAIS (50% CLIENT / 50% FOURNISSEUR)
-    // ============================================
-    // ✅ Fidélité = clientTotal / supplierTotal (sans loyaltyFeeFixed)
-    const loyaltyFeeClient = Number(Number(shipment.clientTotal ?? 0).toFixed(2));
-    const loyaltyFeeFournisseur = Number(Number(shipment.supplierTotal ?? 0).toFixed(2));
-
-    console.log('[Fidelity] ðŸ” Répartition des frais:', {
-      loyaltyFeeClient,
-      loyaltyFeeFournisseur,
+  /**
+   * ✅ Fin de l'encaissement d'un shipment (paiement complet) : fidélité, PIN, collectedAt, opération, SMS.
+   * Utilisé par l'encaissement admin en une fois ET par le dernier versement partiel (une seule fois).
+   */
+  async completeShipmentCollection(
+    shipmentId: string,
+    userActive: UserEntity,
+    amount: number,
+    lang: string = 'fr',
+    opts: { recordOperation?: boolean; operationReference?: string; loyalty?: boolean; keepPin?: boolean; notifyClient?: boolean } = {},
+  ): Promise<CollectShipmentResponseDto> {
+    const operationReference = opts.operationReference || this.generateOperationReference();
+    const shipment = await this.shipmentRepo.findOne({
+      where: { id: shipmentId },
+      relations: ['package', 'trackings', 'shippingCompany', 'user', 'pickupCompany', 'deliveryCompany'],
     });
+    if (!shipment) throw new NotFoundException(await this.i18n.translate('shipment.error.not_found', lang, { id: shipmentId }));
+    if (shipment.paid) return { message: await this.i18n.translate('shipment.collect_admin_success', lang), data: shipment };
 
-    // ============================================
-    // 🆕 RÉCUPÉRATION DES CODES DE FIDÉLITÉ
-    // ============================================
-    const loyaltyCode = shipment.loyaltyCode || undefined;
-    const loyaltyCodeFournisseur = shipment.loyaltyCodeFournisseur || undefined;
 
-    console.log('[Fidelity] ðŸ” Code client:', loyaltyCode);
-    console.log('[Fidelity] ðŸ” Code fournisseur:', loyaltyCodeFournisseur);
+    // ✅ Fidélité : JAMAIS liée à un paiement — elle est payée à la création du shipment (createByAdmin)
+    if (LOYALTY_ON_PAYMENT && opts.loyalty === true) {
+      // ============================================
+      // 🆕 RÉCUPÉRATION DE L'ENTREPRISE ET DE SES POURCENTAGES
+      // ============================================
+      let loyaltyFeePercentage = 0;
 
-    // ============================================
-    // 🆕 PAIEMENT AU CLIENT (EXPÉDITEUR) - 50%
-    // ============================================
-    if ((false as boolean) && loyaltyCode && loyaltyFeeClient > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
-      const userLoyalty = await this.userLoyaltyRepo.findOne({
-        where: { loyaltyCode: loyaltyCode, isActive: true },
-        relations: ['user'],
-      });
+      // 1ï¸âƒ£ Récupérer la company
+      let mainCompany: CompanyEntity | null = shipment.shippingCompany || null;
 
-      if (userLoyalty) {
-        const recipientUser = userLoyalty.user;
+      if (!mainCompany && shipment.pickupCompany) {
+        mainCompany = shipment.pickupCompany;
+      } else if (!mainCompany && shipment.deliveryCompany) {
+        mainCompany = shipment.deliveryCompany;
+      }
 
-        console.log('[Fidelity] ðŸ” Paiement client - 50%:', {
-          loyaltyFeeClient,
-          recipientId: recipientUser?.id,
+      if (!mainCompany && shipment.user?.activeCompanyId) {
+        mainCompany = await this.companyRepo.findOne({
+          where: { id: shipment.user.activeCompanyId },
+        });
+      }
+
+      console.log('[Fidelity] ðŸ” Company trouvée:', mainCompany?.id || 'Non trouvée');
+
+      // 2ï¸âƒ£ Récupérer les paramètres de la company
+      if (mainCompany) {
+        const companySettings = await this.companySettingsRepo.findOne({
+          where: { companyId: mainCompany.id },
         });
 
-        if (recipientUser?.userIdFpay) {
-          const fpayData = {
-            userId: recipientUser.userIdFpay,
-            amount: loyaltyFeeClient,
-            description: `Frais de fidélité pour le colis ${shipment.trackingNumber}`,
-            currency: shipment.currency || 'USD',
-            countryCode: 'CD',
-          };
+        if (companySettings) {
+          // ✅ Récupérer le pourcentage total (5%)
+          loyaltyFeePercentage = 0; // loyaltyFeeFixed retiré du calcul
+          console.log('[Fidelity] ðŸ” Pourcentage total récupéré:', loyaltyFeePercentage);
+        } else {
+          // Fallback si pas de paramètres
+          loyaltyFeePercentage = 5.00;
+          console.log('[Fidelity] â ï¸ Aucun paramètre trouvé, utilisation de 5% par défaut');
+        }
+      } else {
+        // Fallback si pas de company
+        loyaltyFeePercentage = 5.00;
+        console.log('[Fidelity] â ï¸ Aucune company trouvée, utilisation de 5% par défaut');
+      }
 
-          const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, userActive);
+      // ============================================
+      // 🆕 CALCUL DES FRAIS (50% CLIENT / 50% FOURNISSEUR)
+      // ============================================
+      // ✅ Fidélité = clientTotal / supplierTotal (sans loyaltyFeeFixed)
+      const loyaltyFeeClient = Number(Number(shipment.clientTotal ?? 0).toFixed(2));
+      const loyaltyFeeFournisseur = Number(Number(shipment.supplierTotal ?? 0).toFixed(2));
 
-          if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
-            const loyaltyHistory = this.loyaltyHistoryRepo.create({
-              userId: recipientUser.id,
-              loyaltyId: userLoyalty.id,
-              points: Math.round(loyaltyFeeClient * 100),
-              pointsBefore: userLoyalty.pointsBalance,
-              pointsAfter: userLoyalty.pointsBalance + Math.round(loyaltyFeeClient * 100),
-              transactionType: LoyaltyTransactionType.EARN,
-              sourceType: LoyaltySourceType.SHIPMENT,
-              sourceId: shipment.id,
-              description: `Frais de fidélité pour l'expédition ${shipment.trackingNumber}`,
-              expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-              isExpired: false,
-            });
-            await this.loyaltyHistoryRepo.save(loyaltyHistory);
+      console.log('[Fidelity] ðŸ” Répartition des frais:', {
+        loyaltyFeeClient,
+        loyaltyFeeFournisseur,
+      });
 
-            console.log(`[Fidelity] ✅ ${loyaltyFeeClient} USD envoyé au client (50%) ${recipientUser.id}`);
+      // ============================================
+      // 🆕 RÉCUPÉRATION DES CODES DE FIDÉLITÉ
+      // ============================================
+      const loyaltyCode = shipment.loyaltyCode || undefined;
+      const loyaltyCodeFournisseur = shipment.loyaltyCodeFournisseur || undefined;
+
+      console.log('[Fidelity] ðŸ” Code client:', loyaltyCode);
+      console.log('[Fidelity] ðŸ” Code fournisseur:', loyaltyCodeFournisseur);
+
+      // ============================================
+      // 🆕 PAIEMENT AU CLIENT (EXPÉDITEUR) - 50%
+      // ============================================
+      if ((false as boolean) && loyaltyCode && loyaltyFeeClient > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
+        const userLoyalty = await this.userLoyaltyRepo.findOne({
+          where: { loyaltyCode: loyaltyCode, isActive: true },
+          relations: ['user'],
+        });
+
+        if (userLoyalty) {
+          const recipientUser = userLoyalty.user;
+
+          console.log('[Fidelity] ðŸ” Paiement client - 50%:', {
+            loyaltyFeeClient,
+            recipientId: recipientUser?.id,
+          });
+
+          if (recipientUser?.userIdFpay) {
+            const fpayData = {
+              userId: recipientUser.userIdFpay,
+              amount: loyaltyFeeClient,
+              description: `Frais de fidélité pour le colis ${shipment.trackingNumber}`,
+              currency: shipment.currency || 'USD',
+              countryCode: 'CD',
+            };
+
+            const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, userActive);
+
+            if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
+              const loyaltyHistory = this.loyaltyHistoryRepo.create({
+                userId: recipientUser.id,
+                loyaltyId: userLoyalty.id,
+                points: Math.round(loyaltyFeeClient * 100),
+                pointsBefore: userLoyalty.pointsBalance,
+                pointsAfter: userLoyalty.pointsBalance + Math.round(loyaltyFeeClient * 100),
+                transactionType: LoyaltyTransactionType.EARN,
+                sourceType: LoyaltySourceType.SHIPMENT,
+                sourceId: shipment.id,
+                description: `Frais de fidélité pour l'expédition ${shipment.trackingNumber}`,
+                expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+                isExpired: false,
+              });
+              await this.loyaltyHistoryRepo.save(loyaltyHistory);
+
+              console.log(`[Fidelity] ✅ ${loyaltyFeeClient} USD envoyé au client (50%) ${recipientUser.id}`);
+            }
           }
         }
       }
-    }
 
-    // ============================================
-    // 🆕 PAIEMENT AU FOURNISSEUR - 50%
-    // ============================================
-    if ((false as boolean) && loyaltyCodeFournisseur && loyaltyFeeFournisseur > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
-      const fournisseurLoyalty = await this.userLoyaltyRepo.findOne({
-        where: { loyaltyCode: loyaltyCodeFournisseur, isActive: true },
-        relations: ['user'],
-      });
-
-      if (fournisseurLoyalty) {
-        const recipientUser = fournisseurLoyalty.user;
-
-        console.log('[Fidelity] ðŸ” Paiement fournisseur - 50%:', {
-          loyaltyFeeFournisseur,
-          recipientId: recipientUser?.id,
+      // ============================================
+      // 🆕 PAIEMENT AU FOURNISSEUR - 50%
+      // ============================================
+      if ((false as boolean) && loyaltyCodeFournisseur && loyaltyFeeFournisseur > 0) { // ✅ Fidélité payée UNIQUEMENT à la création (createByAdmin)
+        const fournisseurLoyalty = await this.userLoyaltyRepo.findOne({
+          where: { loyaltyCode: loyaltyCodeFournisseur, isActive: true },
+          relations: ['user'],
         });
 
-        if (recipientUser?.userIdFpay) {
-          const fpayData = {
-            userId: recipientUser.userIdFpay,
-            amount: loyaltyFeeFournisseur,
-            description: `Frais de fidélité fournisseur pour le colis ${shipment.trackingNumber}`,
-            currency: shipment.currency || 'USD',
-            countryCode: 'CD',
-          };
+        if (fournisseurLoyalty) {
+          const recipientUser = fournisseurLoyalty.user;
 
-          const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, userActive);
+          console.log('[Fidelity] ðŸ” Paiement fournisseur - 50%:', {
+            loyaltyFeeFournisseur,
+            recipientId: recipientUser?.id,
+          });
 
-          if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
-            const loyaltyHistory = this.loyaltyHistoryRepo.create({
-              userId: recipientUser.id,
-              loyaltyId: fournisseurLoyalty.id,
-              points: Math.round(loyaltyFeeFournisseur * 100),
-              pointsBefore: fournisseurLoyalty.pointsBalance,
-              pointsAfter: fournisseurLoyalty.pointsBalance + Math.round(loyaltyFeeFournisseur * 100),
-              transactionType: LoyaltyTransactionType.EARN,
-              sourceType: LoyaltySourceType.SHIPMENT,
-              sourceId: shipment.id,
-              description: `Frais de fidélité fournisseur pour l'expédition ${shipment.trackingNumber}`,
-              expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-              isExpired: false,
-            });
-            await this.loyaltyHistoryRepo.save(loyaltyHistory);
+          if (recipientUser?.userIdFpay) {
+            const fpayData = {
+              userId: recipientUser.userIdFpay,
+              amount: loyaltyFeeFournisseur,
+              description: `Frais de fidélité fournisseur pour le colis ${shipment.trackingNumber}`,
+              currency: shipment.currency || 'USD',
+              countryCode: 'CD',
+            };
 
-            console.log(`[Fidelity] ✅ ${loyaltyFeeFournisseur} USD envoyé au fournisseur (50%) ${recipientUser.id}`);
+            const fpayResponse = await this.fpayService.makeSendFidelite(fpayData, userActive);
+
+            if (fpayResponse?.data?.transaction?.status === 'SUCCESS') {
+              const loyaltyHistory = this.loyaltyHistoryRepo.create({
+                userId: recipientUser.id,
+                loyaltyId: fournisseurLoyalty.id,
+                points: Math.round(loyaltyFeeFournisseur * 100),
+                pointsBefore: fournisseurLoyalty.pointsBalance,
+                pointsAfter: fournisseurLoyalty.pointsBalance + Math.round(loyaltyFeeFournisseur * 100),
+                transactionType: LoyaltyTransactionType.EARN,
+                sourceType: LoyaltySourceType.SHIPMENT,
+                sourceId: shipment.id,
+                description: `Frais de fidélité fournisseur pour l'expédition ${shipment.trackingNumber}`,
+                expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+                isExpired: false,
+              });
+              await this.loyaltyHistoryRepo.save(loyaltyHistory);
+
+              console.log(`[Fidelity] ✅ ${loyaltyFeeFournisseur} USD envoyé au fournisseur (50%) ${recipientUser.id}`);
+            }
           }
         }
       }
@@ -4038,11 +4119,16 @@ export class ShipmentService {
     // ============================================
     const now = new Date();
     shipment.paid = true;
-    shipment.pin = GeneratePin.generate();
-    shipment.collectedAt = now;
+    shipment.isPaid = true;
+    (shipment as any).amountPaid = Math.max(Number((shipment as any).amountPaid || 0), Number(shipment.shippingPrice || amount || 0));
+    (shipment as any).balanceDue = 0;
+    (shipment as any).paymentStatus = 'PAID';
+    // PIN de retrait : celui déjà envoyé au client est gardé (versements partiels)
+    if (!(opts.keepPin && shipment.pin)) shipment.pin = GeneratePin.generate();
+    if (!(opts.keepPin && shipment.collectedAt)) shipment.collectedAt = now;
     const ship = await this.shipmentRepo.save(shipment);
 
-    await this.operation.save({
+    if (opts.recordOperation !== false) await this.operation.save({
       debit: amount,
       credit: 0,
       shipmentId: shipment.id,
@@ -4054,7 +4140,7 @@ export class ShipmentService {
       reference: operationReference,
     });
 
-    if (shipment.clientPhone) {
+    if (opts.notifyClient !== false && shipment.clientPhone) {
       const message = await this.i18n.translate('shipment.sms.collection_confirm', lang, {
         trackingNumber: shipment.trackingNumber,
         amount: amount,

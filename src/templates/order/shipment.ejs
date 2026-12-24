@@ -363,6 +363,48 @@
         page-break-inside: avoid;
       }
     }
+    .stamp-partial {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px 6px;
+      border: 4px solid #e67e22;
+      color: #e67e22;
+      font-size: 18px;
+      line-height: 1.2;
+      font-weight: 800;
+      letter-spacing: 1px;
+      text-align: center;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.85);
+      text-transform: uppercase;
+      opacity: 0.9;
+    }
+    .total-row.balance-due .label,
+    .total-row.balance-due .value {
+      color: #c0392b;
+      font-weight: 800;
+    }
+    .partial-payments {
+      margin-top: 18px;
+    }
+    .partial-payments table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .partial-payments th,
+    .partial-payments td {
+      border-bottom: 1px solid #e5e5e5;
+      padding: 6px 8px;
+      text-align: left;
+    }
+    .pay-notice {
+      margin-top: 12px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #c0392b;
+    }
   </style>
 </head>
 
@@ -370,7 +412,18 @@
   <% const isPaid=shipment && (shipment.isPaid===true || shipment.paid===true); const shippingPrice=shipment &&
     shipment.shippingPrice ? shipment.shippingPrice : (shipment && shipment.totalPrice ? shipment.totalPrice : 0); const
     totalPrice=shipment && shipment.totalPrice ? shipment.totalPrice : (shipment && shipment.shippingPrice ?
-    shipment.shippingPrice : 0); const vatAmount=0; const totalTTC=totalPrice + vatAmount; const logoUrl=(typeof
+    shipment.shippingPrice : 0); const vatAmount=0; const totalTTC=totalPrice + vatAmount;
+    const cur=(shipment && shipment.currency ? String(shipment.currency).toUpperCase() : 'USD'); const curSym=(cur==='USD' ? '$' : cur);
+    const amountDue=Number(shipment && shipment.shippingPrice ? shipment.shippingPrice : 0);
+    const partialPayments=(shipment && Array.isArray(shipment.partialPayments)) ? shipment.partialPayments : [];
+    const amountPaidRaw=Number(shipment && shipment.amountPaid ? shipment.amountPaid : 0);
+    const amountPaid=isPaid ? Math.max(amountPaidRaw, amountDue) : amountPaidRaw;
+    const balanceDue=isPaid ? 0 : Math.max(0, Math.round((amountDue - amountPaid) * 100) / 100);
+    const isPartial=!isPaid && amountPaid > 0;
+    const fmtDate=function(d){ try { const x=new Date(d); return ('0'+x.getDate()).slice(-2)+'/'+('0'+(x.getMonth()+1)).slice(-2)+'/'+x.getFullYear(); } catch(e){ return ''; } };
+    const methodLabel=function(p){ if (p.method==='MOBILE_MONEY') return 'Mobile Money' + (p.provider ? ' (' + p.provider + ')' : ''); const v=String(p.provider||'CASH').toUpperCase(); return v==='CASH' ? 'Cash' : (v==='BANK' ? 'Banque' : v); };
+    const placeLabel=function(p){ const a=[p.branchName, p.branchCity].filter(function(v){ return !!v; }); return a.filter(function(v,i){ return a.indexOf(v)===i; }).join(', ') || '-'; };
+    const logoUrl=(typeof
     invoiceConfig !=='undefined' && invoiceConfig && invoiceConfig.logo) ? invoiceConfig.logo
     : 'https://admin.favorhelp.com/logos/logo-dark.png' ; %>
 
@@ -379,6 +432,8 @@
         <% if (isPaid) { %>
           <img src="https://pub-c1b292e32753466e9eba9e44ed833ece.r2.dev/PAID%20GREEN.png"
             alt="<%= translations.status_paid || 'Paye' %>" class="stamp-image" />
+          <% } else if (isPartial) { %>
+            <div class="stamp-partial"><%= translations.status_partial || 'PAYÉ PARTIELLEMENT' %></div>
           <% } else { %>
             <img src="https://pub-c1b292e32753466e9eba9e44ed833ece.r2.dev/PAID%20RED.png"
               alt="<%= translations.status_unpaid || 'Impaye' %>" class="stamp-image" />
@@ -528,10 +583,10 @@
                 </td>
                 <td>1</td>
                 <td>
-                  <%= shippingPrice.toFixed(2) %> $
+                  <%= shippingPrice.toFixed(2) %> <%= curSym %>
                 </td>
                 <td class="bold">
-                  <%= shippingPrice.toFixed(2) %> $
+                  <%= shippingPrice.toFixed(2) %> <%= curSym %>
                 </td>
               </tr>
             </tbody>
@@ -555,7 +610,7 @@
                 <%= translations.total_ht || 'Total HT' %>
               </span>
               <span class="value">
-                <%= totalPrice.toFixed(2) %> $
+                <%= totalPrice.toFixed(2) %> <%= curSym %>
               </span>
             </div>
             <div class="total-row vat">
@@ -563,7 +618,7 @@
                 <%= translations.vat || 'TVA' %>
               </span>
               <span class="value">
-                <%= vatAmount.toFixed(2) %> $
+                <%= vatAmount.toFixed(2) %> <%= curSym %>
               </span>
             </div>
             <div class="total-row ttc">
@@ -571,11 +626,59 @@
                 <%= translations.total_ttc || 'Total TTC' %>
               </span>
               <span class="value">
-                <%= totalTTC.toFixed(2) %> $
+                <%= totalTTC.toFixed(2) %> <%= curSym %>
               </span>
             </div>
+            <% if (amountPaid > 0 || isPaid) { %>
+              <div class="total-row">
+                <span class="label"><%= translations.amount_due || 'Montant dû (expédition)' %></span>
+                <span class="value"><%= amountDue.toFixed(2) %> <%= curSym %></span>
+              </div>
+              <div class="total-row">
+                <span class="label"><%= translations.amount_paid || 'Montant payé' %></span>
+                <span class="value"><%= amountPaid.toFixed(2) %> <%= curSym %></span>
+              </div>
+              <% if (!isPaid) { %>
+                <div class="total-row balance-due">
+                  <span class="label"><%= translations.balance_due || 'Reste à payer' %></span>
+                  <span class="value"><%= balanceDue.toFixed(2) %> <%= curSym %></span>
+                </div>
+              <% } %>
+            <% } %>
           </div>
         </div>
+
+        <% if (partialPayments.length > 0) { %>
+          <div class="partial-payments">
+            <p class="label"><%= translations.payments_title || 'Versements' %></p>
+            <table>
+              <thead>
+                <tr>
+                  <th><%= translations.date || 'Date' %></th>
+                  <th><%= translations.branch || 'Branche' %></th>
+                  <th><%= translations.payment_method || 'Mode de paiement' %></th>
+                  <th><%= translations.reference || 'Référence' %></th>
+                  <th><%= translations.amount || 'Montant' %></th>
+                </tr>
+              </thead>
+              <tbody>
+                <% partialPayments.forEach(function(p) { %>
+                  <tr>
+                    <td><%= fmtDate(p.paidAt || p.createdAt) %></td>
+                    <td><%= placeLabel(p) %></td>
+                    <td><%= methodLabel(p) %></td>
+                    <td><%= p.transactionReference || p.reference %></td>
+                    <td class="bold"><%= Number(p.amount).toFixed(2) %> <%= curSym %></td>
+                  </tr>
+                <% }); %>
+              </tbody>
+            </table>
+          </div>
+        <% } %>
+
+        <% if (!isPaid && amountDue > 0) { %>
+          <p class="pay-notice"><%= translations.pay_before_pickup || 'Le retrait du shipment se fait après paiement complet.' %></p>
+        <% } %>
 
         <div class="invoice-notes">
           <p class="notes-title">
