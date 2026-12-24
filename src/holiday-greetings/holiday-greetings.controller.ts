@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { AuthentificationGuard } from 'src/users/utility/guards/authentification.guard';
 import { AuthorizeGuard } from 'src/users/utility/guards/authorization.guard';
@@ -24,8 +24,30 @@ export class UpdateHolidayGreetingDto {
   @IsOptional() @IsString() @MaxLength(500) imageUrl?: string;
 }
 
+const toBool = ({ value }: any) =>
+  value === true || value === 'true' || value === '1' || value === 1 ? true : value === false || value === 'false' || value === '0' || value === 0 ? false : value;
+
+export class CreateHolidayGreetingDto {
+  /** Identifiant unique de la fête : CHRISTMAS, NEW_YEAR, INDEPENDENCE_DAY… (lettres majuscules, chiffres, _) */
+  @IsNotEmpty({ message: 'Indiquez le code de la fête (ex. CHRISTMAS).' }) @IsString() @MaxLength(40)
+  @Matches(/^[A-Za-z0-9_]+$/, { message: 'Code : lettres, chiffres et _ seulement.' })
+  code: string;
+  @IsNotEmpty({ message: 'Indiquez le nom de la fête.' }) @IsString() @MaxLength(100) label: string;
+  @Type(() => Number) @IsInt() @Min(1) @Max(12) month: number;
+  @Type(() => Number) @IsInt() @Min(1) @Max(31) day: number;
+  /** HH:mm, heure de Goma (défaut 09:00) */
+  @IsOptional() @IsString() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Heure au format HH:mm.' }) sendTime?: string;
+  @IsNotEmpty({ message: 'Indiquez le titre.' }) @IsString() @MaxLength(150) title: string;
+  /** {{year}} = année en cours */
+  @IsNotEmpty({ message: 'Indiquez le texte.' }) @IsString() @MaxLength(500) body: string;
+  @IsOptional() @Transform(toBool) @IsBoolean() enabled?: boolean;
+  /** Adresse d'une image déjà en ligne (sinon envoyez le fichier « image ») */
+  @IsOptional() @IsString() @MaxLength(500) imageUrl?: string;
+}
+
 /**
  * 🎄 MESSAGES DE FÊTES (Help : ADMIN / SUPER_ADMIN)
+ *   POST  /admin/holiday-greetings              form-data : image (fichier), code, label, month, day, sendTime, title, body, enabled
  *   GET   /admin/holiday-greetings              liste (+ aperçu, envoyé cette année ?)
  *   PATCH /admin/holiday-greetings/:id          form-data (ou JSON) : image (fichier), label, title, body, month, day, sendTime, enabled, imageUrl
  *   POST  /admin/holiday-greetings/:id/test     m'envoyer le message pour vérifier
@@ -36,6 +58,13 @@ export class UpdateHolidayGreetingDto {
 @AuthorizeRoles([UserRole.ADMIN, UserRole.SUPER_ADMIN])
 export class HolidayGreetingsController {
   constructor(private readonly greetings: HolidayGreetingsService) {}
+
+  /** Créer un message de fête ; l'image s'envoie en form-data dans le champ « image » */
+  @Post()
+  @UseInterceptors(FileInterceptor('image', { limits: { fileSize: 10 * 1024 * 1024 } }))
+  create(@Body() dto: CreateHolidayGreetingDto, @UploadedFile() image?: Express.Multer.File) {
+    return this.greetings.create(dto, image);
+  }
 
   @Get()
   list() {

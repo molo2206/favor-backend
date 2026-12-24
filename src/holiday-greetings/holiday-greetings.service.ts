@@ -173,16 +173,44 @@ export class HolidayGreetingsService implements OnModuleInit {
     return g;
   }
 
+  /** Image envoyée en form-data → enregistrée sur le serveur (<UPLOAD_PATH>/holiday-greetings/), comme les autres fichiers */
+  private async uploadImage(image: Express.Multer.File): Promise<string> {
+    if (!/^image\//.test(String(image.mimetype || ''))) throw new BadRequestException("L'image doit être un fichier image (JPG, PNG…).");
+    const up: any = await this.files.uploadFile(image, IMAGE_FOLDER, 'banner');
+    const url = up?.data ?? up?.url;
+    if (!url) throw new BadRequestException("Envoi de l'image impossible.");
+    return String(url);
+  }
+
+  async create(
+    dto: { code: string; label: string; month: number; day: number; sendTime?: string; title: string; body: string; enabled?: boolean; imageUrl?: string },
+    image?: Express.Multer.File,
+  ) {
+    const code = dto.code.trim().toUpperCase();
+    if (await this.repo.findOne({ where: { code } })) throw new BadRequestException(`Un message de fête « ${code} » existe déjà : modifiez-le.`);
+    const max = new Date(2024, dto.month, 0).getDate(); // 2024 : année bissextile → 29 février accepté
+    if (dto.day > max) throw new BadRequestException(`Le mois ${dto.month} n'a pas de jour ${dto.day}.`);
+    const imageUrl = image ? await this.uploadImage(image) : dto.imageUrl?.trim() || null;
+    const saved = await this.repo.save(
+      this.repo.create({
+        code,
+        label: dto.label.trim(),
+        month: dto.month,
+        day: dto.day,
+        sendTime: dto.sendTime || '09:00',
+        title: dto.title.trim(),
+        body: dto.body.trim(),
+        imageUrl,
+        imageFile: null,
+        enabled: dto.enabled ?? true,
+      }),
+    );
+    return { message: 'Message de fête créé : il partira automatiquement à la date indiquée.', data: saved };
+  }
+
   async update(id: string, dto: Partial<Pick<HolidayGreetingEntity, 'title' | 'body' | 'month' | 'day' | 'sendTime' | 'enabled' | 'imageUrl' | 'label'>>, image?: Express.Multer.File) {
     const g = await this.one(id);
-    if (image) {
-      if (!/^image\//.test(String(image.mimetype || ''))) throw new BadRequestException("L'image doit être un fichier image (JPG, PNG…).");
-      // Enregistrée sur le serveur comme les autres fichiers : <UPLOAD_PATH>/holiday-greetings/
-      const up: any = await this.files.uploadFile(image, IMAGE_FOLDER, 'banner');
-      const url = up?.data ?? up?.url;
-      if (!url) throw new BadRequestException("Envoi de l'image impossible.");
-      (dto as any).imageUrl = String(url);
-    }
+    if (image) (dto as any).imageUrl = await this.uploadImage(image);
     if (dto.sendTime !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(dto.sendTime)) throw new BadRequestException('Heure au format HH:mm.');
     if (dto.month !== undefined && !(dto.month >= 1 && dto.month <= 12)) throw new BadRequestException('Mois entre 1 et 12.');
     if (dto.day !== undefined && !(dto.day >= 1 && dto.day <= 31)) throw new BadRequestException('Jour entre 1 et 31.');
