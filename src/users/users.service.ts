@@ -8827,7 +8827,7 @@ export class UsersService {
    *  - RDC : +243 990 000 000, 0990000000, 990000000 se retrouvent ; autres pays : 9 derniers chiffres.
    *  - Bénin : nouveau format 10 chiffres (01 + 8) ET ancien format 8 chiffres se retrouvent l'un l'autre :
    *      +229 01 97 00 00 00, 0197000000, +229 97 00 00 00, 97000000.
-   *  - Les correspondances exactes d'abord ; 10 résultats au plus ; peu de champs.
+   *  - Les correspondances exactes d'abord ; 10 résultats au plus ; renvoie id, nom, téléphone, exactMatch.
    */
   private phoneVariants(phone: string): { digits: string; exact: string[]; suffixes: string[] } {
     const digits = String(phone || '').replace(/\D/g, '').replace(/^00/, '');
@@ -8879,21 +8879,18 @@ export class UsersService {
       params.push(`%${x}`);
     }
     const rows = await this.usersRepository.query(
-      `SELECT id, fullName, phone, email, role, isActive, createdAt
+      `SELECT id, fullName, phone, createdAt
          FROM users
         WHERE phone IS NOT NULL AND (${conds.join(' OR ')})
         ORDER BY (${norm} = ?) DESC, createdAt DESC
         LIMIT 10`,
       [...params, digits],
     );
+    // Seulement les champs utiles (pas d'e-mail ni de rôle)
     const data = rows.map((u: any) => ({
       id: u.id,
       fullName: u.fullName ?? null,
       phone: u.phone ?? null,
-      email: u.email ?? null,
-      role: u.role ?? null,
-      isActive: u.isActive === undefined ? null : !!Number(u.isActive),
-      createdAt: u.createdAt ?? null,
       exactMatch: String(u.phone || '').replace(/\D/g, '').replace(/^00/, '') === digits,
     }));
     return {

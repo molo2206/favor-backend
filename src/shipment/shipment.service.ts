@@ -29,6 +29,7 @@ import { MailService } from 'src/email/email.service';
 import { CollectShipmentResponseDto } from './dto/collect-shipment-response.dto';
 import { CollectShipmentBodyDto } from './dto/collect-shipment-body.dto';
 import { OperationEntity } from 'src/operation/entity/operation.entity';
+import { ShipmentPaymentEntity, ShipmentPaymentMethod, ShipmentPaymentStatus } from './entity/shipment-payment.entity';
 import { OperationStatus } from 'src/operation/enum/operation.status.enum';
 import { PawapayService } from 'src/pawapay/pawapay.service';
 import { UserRole } from 'src/users/enum/user-role-enum';
@@ -779,6 +780,59 @@ export class ShipmentService {
       message: ok ? 'Facture envoyée par WhatsApp' : "La facture n'a pas pu être envoyée par WhatsApp",
       data: { id: shipmentId, ...(after?.[0] ?? {}) },
     };
+  }
+
+  /**
+   * 💵 Shipment marqué « payé » (isPaid = true) à la création ou à la modification par l'admin :
+   * le reste à payer (prix d'expédition - déjà payé) est enregistré comme un versement MANUEL,
+   * dans la branche ACTIVE de l'admin connecté. Le shipment passe PAID (payé = dû, reste = 0).
+   * Pas d'écriture d'opération ici (l'opération de la création admin est déjà enregistrée par le flux existant).
+   */
+  private async recordAutoPaidVersement(shipmentId: string, currentUser: UserEntity, origin: 'CREATION' | 'MODIFICATION') {
+    const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
+    try {
+      // Branche active de l'admin connecté (avec sa ville)
+      const ub = currentUser?.id ? await this.dataSource.query('SELECT activeBranchId FROM users WHERE id = ? LIMIT 1', [currentUser.id]) : [];
+      const branchId: string | null = (currentUser as any)?.activeBranchId || ub[0]?.activeBranchId || null;
+      let branchName: string | null = null;
+      if (branchId) {
+        const b = await this.dataSource.query(
+          'SELECT b.name, c.name AS city FROM branches b LEFT JOIN cities c ON c.id = b.cityId WHERE b.id = ? LIMIT 1',
+          [branchId],
+        );
+        if (b[0]) branchName = b[0].city && String(b[0].city).toLowerCase() !== String(b[0].name).toLowerCase() ? `${b[0].name} (${b[0].city})` : b[0].name;
+      }
+      await this.dataSource.transaction(async (m) => {
+        const s = await m.findOne(Shipment, { where: { id: shipmentId }, lock: { mode: 'pessimistic_write' } });
+        if (!s) return;
+        const due = r2(s.shippingPrice);
+        const sum = await m.query('SELECT COALESCE(SUM(amount),0) AS s FROM shipment_payments WHERE shipmentId = ? AND status = ?', [s.id, ShipmentPaymentStatus.SUCCESS]);
+        const already = r2(sum[0]?.s);
+        const rest = r2(due - already);
+        if (rest > 0) {
+          await m.save(
+            ShipmentPaymentEntity,
+            m.create(ShipmentPaymentEntity, {
+              reference: `SPY-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`,
+              shipmentId: s.id,
+              amount: rest,
+              currency: s.currency || 'USD',
+              method: ShipmentPaymentMethod.MANUAL,
+              provider: 'MANUAL',
+              status: ShipmentPaymentStatus.SUCCESS,
+              paidAt: new Date(),
+              branchId: branchId && branchName ? branchId : null,
+              branchName,
+              note: origin === 'CREATION' ? 'Shipment créé comme payé' : 'Shipment marqué payé (modification)',
+              collectedById: currentUser?.id ?? null,
+            }),
+          );
+        }
+        await m.update(Shipment, { id: s.id }, { amountPaid: Math.max(already + Math.max(rest, 0), due), balanceDue: 0, paymentStatus: 'PAID' } as any);
+      });
+    } catch (e: any) {
+      console.error(`[Shipment] Versement automatique (isPaid) non enregistré pour ${shipmentId} :`, e?.message);
+    }
   }
 
   private generateOperationReference(): string {
@@ -2008,6 +2062,9 @@ export class ShipmentService {
 
     const savedShipment = await this.shipmentRepo.save(shipment);
 
+    // ✅ Créé « payé » : un versement MANUEL du prix d'expédition est enregistré (branche active de l'admin)
+    if (savedShipment.isPaid) await this.recordAutoPaidVersement(savedShipment.id, currentUser, 'CREATION');
+
     if (!description || external_quantity === undefined) {
       throw new BadRequestException(
         await this.i18n.translate('shipment.error.package_fields_required', lang),
@@ -2676,6 +2733,7 @@ export class ShipmentService {
     //    Accepte : true/false, 'true'/'false', 1/0, '1'/'0'
     // ============================================================
     const rawPaidValue = dto.isPaid ?? dto.paid;
+    let becamePaid = false; // ✅ passé à « payé » par cette modification → versement manuel du reste
 
     if (rawPaidValue !== undefined) {
       const normalizeBoolean = (v: any): boolean => {
@@ -2687,6 +2745,7 @@ export class ShipmentService {
       };
 
       const paidValue: boolean = normalizeBoolean(rawPaidValue);
+      becamePaid = paidValue && !(shipment.isPaid || shipment.paid);
 
       shipment.isPaid = paidValue;
       shipment.paid = paidValue;
@@ -2805,6 +2864,7 @@ export class ShipmentService {
     }
 
     await this.shipmentRepo.save(shipment);
+    if (becamePaid) await this.recordAutoPaidVersement(shipment.id, currentUser, 'MODIFICATION');
 
     // ============================================================
     // 💰 PAIEMENT FIDÉLITÉ

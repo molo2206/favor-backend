@@ -18,6 +18,7 @@ import {
   HttpStatus,
   createParamDecorator,
   ExecutionContext,
+  ForbiddenException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { classToPlain } from 'class-transformer';
@@ -31,6 +32,7 @@ import { ResetPasswordDto } from 'src/otp/dto/reset-password.dto';
 import { CurrentUser } from './utility/decorators/current-user-decorator';
 import { AuthentificationGuard } from './utility/guards/authentification.guard';
 import { AuthorizeGuard } from './utility/guards/authorization.guard';
+import { PermissionHelper } from './utility/helpers/permission.helper';
 import { UserRole } from './enum/user-role-enum';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { Verify2FADto } from './dto/verify2fact.dto';
@@ -100,6 +102,7 @@ export class UsersController {
     @InjectRepository(BranchEntity)
     private readonly branchRepo: Repository<BranchEntity>,
     private readonly serviceClientContacts: ServiceClientContactsService,
+    private readonly permissionHelper: PermissionHelper,
   ) { }
 
   /**
@@ -433,11 +436,19 @@ export class UsersController {
     return this.usersService.verifyOtp(dto.email, dto.otpCode, lang);
   }
 
-  /** 📞 Chercher un utilisateur à partir de son téléphone (Help : ADMIN / SUPER_ADMIN) — GET /users/search/by-phone?phone=+243990000000 */
-  @UseGuards(AuthentificationGuard, AuthorizeGuard)
-  @AuthorizeRoles([UserRole.ADMIN, UserRole.SUPER_ADMIN])
+  /**
+   * 📞 Chercher un utilisateur à partir de son téléphone — GET /users/search/by-phone?phone=+243990000000
+   *  Accès : ADMIN / SUPER_ADMIN, ou agent d'agence avec la permission SHIPMENTS « canUpdate » (création de colis).
+   *  Renvoie seulement id, nom, téléphone et exactMatch.
+   */
+  @UseGuards(AuthentificationGuard)
   @Get('search/by-phone')
-  async searchByPhone(@Query('phone') phone: string) {
+  async searchByPhone(@Query('phone') phone: string, @Req() req: Request) {
+    const user = (req as any).user as UserEntity;
+    const admin = [UserRole.ADMIN, UserRole.SUPER_ADMIN].includes((user as any)?.role);
+    if (!admin && !(await this.permissionHelper.hasPermissionOnResource(user, 'SHIPMENTS', 'canUpdate').catch(() => false))) {
+      throw new ForbiddenException("Recherche réservée à Help et aux agents qui peuvent modifier les shipments.");
+    }
     return this.usersService.searchByPhone(phone);
   }
 

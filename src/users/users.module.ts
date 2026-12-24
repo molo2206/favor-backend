@@ -31,6 +31,7 @@ import { Product } from 'src/products/entities/product.entity';
 import { SmsModule } from './utility/sms/sms.module';
 import { ServiceClientContactsModule } from 'src/backOffice/service-client/contacts/contacts.module';
 
+import { PermissionHelper } from './utility/helpers/permission.helper';
 @Module({
   imports: [
     // ✅ AJOUTER HttpModule pour FpayService
@@ -79,6 +80,7 @@ import { ServiceClientContactsModule } from 'src/backOffice/service-client/conta
   controllers: [UsersController],
   providers: [
     UsersService,
+    PermissionHelper, // ✅ recherche par téléphone : permission SHIPMENTS des agents
     SmsHelper,
     FilesService,
     // ❌ SUPPRIMER FpayService des providers (il est fourni par FpayModule)
@@ -91,4 +93,4 @@ import { ServiceClientContactsModule } from 'src/backOffice/service-client/conta
     // FpayService,  // ← SUPPRIMER
   ],
 })
-export class UsersModule { }
+export class UsersModule { }

@@ -6,6 +6,7 @@ import { OperationEntity } from 'src/operation/entity/operation.entity';
 import { OperationStatus } from 'src/operation/enum/operation.status.enum';
 import { PaymentMethod } from 'src/operation/enum/payment-method.enum';
 import { FilesService } from 'src/files/files.service';
+import { PermissionHelper } from 'src/users/utility/helpers/permission.helper';
 import { Shipment } from './entity/shipment.entity';
 import { ShipmentPaymentEntity, ShipmentPaymentMethod, ShipmentPaymentStatus } from './entity/shipment-payment.entity';
 import { CancelShipmentPaymentDto, CreateShipmentPartialPaymentDto, ShipmentPaymentsQueryDto } from './dto/shipment-partial-payment.dto';
@@ -17,11 +18,12 @@ const ADMIN_ROLES = [UserRole.ADMIN, UserRole.SUPER_ADMIN];
 /**
  * 💵 PAIEMENTS PARTIELS de l'expédition d'un shipment.
  *  - Montant dû : shippingPrice, dans la devise du shipment. Le ramassage n'est pas concerné.
- *  - Encaissé par un admin Help (ADMIN / SUPER_ADMIN) :
+ *  - Encaissé par un admin Help (ADMIN / SUPER_ADMIN) ou par l'agence qui a émis / reçoit le colis
+ *    (permission SHIPMENTS « canUpdate » ; elle ne choisit que les branches de son entreprise) :
  *      MANUAL (cash, banque…) ou MOBILE_MONEY reçu sur le téléphone, avec la capture en preuve.
  *  - Tout est côté Help : le client ne voit pas les versements et n'est pas prévenu.
  *  - Soldé : shipment payé, PIN déjà envoyé gardé. La fidélité n'est PAS payée ici (elle l'est à la création).
- *  - Un admin peut annuler un versement saisi par erreur (tant que le shipment n'est pas soldé).
+ *  - Les mêmes peuvent annuler un versement saisi par erreur (tant que le shipment n'est pas soldé).
  */
 @Injectable()
 export class ShipmentPaymentsService {
@@ -30,6 +32,7 @@ export class ShipmentPaymentsService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly files: FilesService,
+    private readonly permissions: PermissionHelper,
     @Inject(forwardRef(() => ShipmentService)) private readonly shipments: ShipmentService,
   ) {}
 
@@ -45,14 +48,29 @@ export class ShipmentPaymentsService {
     return ADMIN_ROLES.includes((u as any)?.role);
   }
 
-  /** Encaissement des versements : un admin Help (ADMIN / SUPER_ADMIN) */
-  private canCollect(u: UserEntity, _s?: Shipment) {
-    return this.isAdmin(u);
+  /**
+   * Qui peut voir / encaisser / annuler les versements d'un shipment :
+   *  - ADMIN / SUPER_ADMIN (Help) : tous les shipments ;
+   *  - AGENCE : utilisateur dont l'entreprise ACTIVE a émis ou reçoit le colis
+   *    (pickupCompanyId, shippingCompanyId ou deliveryCompanyId) ET qui a la permission SHIPMENTS « canUpdate ».
+   */
+  private async access(u: UserEntity, s: Shipment): Promise<'ADMIN' | 'AGENCY' | null> {
+    if (this.isAdmin(u)) return 'ADMIN';
+    const cid = (u as any)?.activeCompanyId;
+    if (!cid) return null;
+    const companies = [s.pickupCompanyId, s.shippingCompanyId, s.deliveryCompanyId].filter(Boolean);
+    if (!companies.includes(cid)) return null;
+    try {
+      return (await this.permissions.hasPermissionOnResource(u, 'SHIPMENTS', 'canUpdate')) ? 'AGENCY' : null;
+    } catch {
+      return null;
+    }
   }
 
-  /** Paiements partiels : côté Help seulement (le client n'y a pas accès) */
-  private canView(u: UserEntity, s: Shipment) {
-    return this.canCollect(u, s) || this.isAdmin(u);
+  private async mustAccess(u: UserEntity, s: Shipment) {
+    const a = await this.access(u, s);
+    if (!a) throw new ForbiddenException("Vous n'avez pas accès aux paiements de ce shipment (agence émettrice ou destinataire avec la permission de modifier les shipments).");
+    return a;
   }
 
   private async load(id: string) {
@@ -79,7 +97,7 @@ export class ShipmentPaymentsService {
   // ============================================================
   async list(shipmentId: string, user: UserEntity) {
     const s = await this.load(shipmentId);
-    if (!this.canView(user, s)) throw new ForbiddenException("Vous n'avez pas accès aux paiements de ce shipment.");
+    await this.mustAccess(user, s);
     const rows = await this.m.find(ShipmentPaymentEntity, { where: { shipmentId }, order: { createdAt: 'ASC' } });
     const ids = [...new Set(rows.flatMap((p) => [p.collectedById, p.cancelledById]).filter(Boolean) as string[])];
     const names = new Map<string, string>();
@@ -104,8 +122,8 @@ export class ShipmentPaymentsService {
         trackingNumber: s.trackingNumber,
         ...this.summary(s),
         byBranch: [...byBranch.values()],
-        canCollect: this.canCollect(user, s) && !s.paid,
-        canCancel: this.isAdmin(user) && !s.paid,
+        canCollect: !s.paid,
+        canCancel: !s.paid,
         payments: rows.map((p) => ({
           ...p,
           amount: r2(p.amount),
@@ -192,14 +210,18 @@ export class ShipmentPaymentsService {
   // ============================================================
   // BRANCHES : où le montant est payé
   // ============================================================
-  /** Branches que l'on peut choisir : TOUTES les branches */
-  private async allowedBranches(_user: UserEntity, branchId?: string) {
+  /** Branches que l'on peut choisir : admin → TOUTES ; agence → seulement celles de son entreprise active */
+  private async allowedBranches(user: UserEntity, branchId?: string, scope: 'ADMIN' | 'AGENCY' = 'ADMIN') {
     const params: any[] = [];
     let sql = `SELECT b.id, b.name, ci.name AS cityName, b.company_id AS companyId, c.companyName
                  FROM branches b
                  LEFT JOIN cities ci ON ci.id = b.cityId
                  LEFT JOIN company c ON c.id = b.company_id
                 WHERE 1 = 1`;
+    if (scope === 'AGENCY') {
+      sql += ' AND b.company_id = ?';
+      params.push((user as any)?.activeCompanyId || '-');
+    }
     if (branchId) {
       sql += ' AND b.id = ?';
       params.push(branchId);
@@ -218,8 +240,8 @@ export class ShipmentPaymentsService {
 
   async branches(shipmentId: string, user: UserEntity) {
     const s = await this.load(shipmentId);
-    if (!this.canCollect(user, s)) throw new ForbiddenException('Seul un admin peut encaisser les versements d\'un shipment.');
-    return { message: 'Branches où le montant peut être payé.', data: await this.allowedBranches(user) };
+    const scope = await this.mustAccess(user, s);
+    return { message: 'Branches où le montant peut être payé.', data: await this.allowedBranches(user, undefined, scope) };
   }
 
   // ============================================================
@@ -227,14 +249,14 @@ export class ShipmentPaymentsService {
   // ============================================================
   async create(shipmentId: string, dto: CreateShipmentPartialPaymentDto, proof: Express.Multer.File | undefined, user: UserEntity, lang = 'fr') {
     const s0 = await this.load(shipmentId);
-    if (!this.canCollect(user, s0)) throw new ForbiddenException('Seul un admin peut encaisser les versements d\'un shipment.');
+    const scope = await this.mustAccess(user, s0);
     const mobile = dto.method === 'MOBILE_MONEY';
     if (mobile && !proof) throw new BadRequestException('Mobile Money : joignez la capture du paiement en preuve (champ « proof »).');
     if (mobile && !dto.provider?.trim()) throw new BadRequestException("Mobile Money : indiquez l'opérateur (provider).");
     if (proof && !/^image\/|application\/pdf/.test(String(proof.mimetype || ''))) throw new BadRequestException('La preuve doit être une image ou un PDF.');
     const amount = r2(dto.amount);
-    const [branch] = await this.allowedBranches(user, dto.branchId);
-    if (!branch) throw new BadRequestException('Branche introuvable.');
+    const [branch] = await this.allowedBranches(user, dto.branchId, scope);
+    if (!branch) throw new BadRequestException(scope === 'AGENCY' ? 'Branche introuvable dans votre entreprise.' : 'Branche introuvable.');
 
     // Contrôle rapide avant l'envoi de la preuve
     if (s0.paid) throw new BadRequestException('Ce shipment est déjà payé en entier.');
@@ -347,7 +369,7 @@ export class ShipmentPaymentsService {
   // ANNULER UN VERSEMENT (admin)
   // ============================================================
   async cancel(shipmentId: string, paymentId: string, dto: CancelShipmentPaymentDto, user: UserEntity) {
-    if (!this.isAdmin(user)) throw new ForbiddenException('Seul un admin peut annuler un versement.');
+    await this.mustAccess(user, await this.load(shipmentId));
     const res = await this.dataSource.transaction(async (m) => {
       const sh = await m.findOne(Shipment, { where: { id: shipmentId }, lock: { mode: 'pessimistic_write' } });
       if (!sh) throw new NotFoundException('Shipment introuvable.');
