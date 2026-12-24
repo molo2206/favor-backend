@@ -8,7 +8,7 @@ import { PaymentMethod } from 'src/operation/enum/payment-method.enum';
 import { FilesService } from 'src/files/files.service';
 import { Shipment } from './entity/shipment.entity';
 import { ShipmentPaymentEntity, ShipmentPaymentMethod, ShipmentPaymentStatus } from './entity/shipment-payment.entity';
-import { CancelShipmentPaymentDto, CreateShipmentPartialPaymentDto } from './dto/shipment-partial-payment.dto';
+import { CancelShipmentPaymentDto, CreateShipmentPartialPaymentDto, ShipmentPaymentsQueryDto } from './dto/shipment-partial-payment.dto';
 import { ShipmentService } from './shipment.service';
 
 const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
@@ -115,6 +115,77 @@ export class ShipmentPaymentsService {
           branchCity: p.branchId ? branches.get(p.branchId)?.branchCity ?? null : null,
         })),
       },
+    };
+  }
+
+  // ============================================================
+  // TOUS LES VERSEMENTS (admin) : filtres + totaux
+  // ============================================================
+  async listAll(q: ShipmentPaymentsQueryDto, user: UserEntity) {
+    if (!this.isAdmin(user)) throw new ForbiddenException('Seul un admin peut voir les versements de tous les shipments.');
+    const page = Math.max(1, Number(q.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 20));
+    const where: string[] = [];
+    const params: any[] = [];
+    const status = q.status || 'SUCCESS';
+    if (status !== 'ALL') { where.push('sp.status = ?'); params.push(status); }
+    if (q.from) { where.push('COALESCE(sp.paidAt, sp.createdAt) >= ?'); params.push(`${q.from.slice(0, 10)} 00:00:00`); }
+    if (q.to) { where.push('COALESCE(sp.paidAt, sp.createdAt) <= ?'); params.push(`${q.to.slice(0, 10)} 23:59:59.999999`); }
+    if (q.branchId) { where.push('sp.branchId = ?'); params.push(q.branchId); }
+    if (q.method) { where.push('sp.method = ?'); params.push(q.method); }
+    if (q.currency) { where.push('sp.currency = ?'); params.push(q.currency.toUpperCase()); }
+    if (q.collectedById) { where.push('sp.collectedById = ?'); params.push(q.collectedById); }
+    if (q.search?.trim()) {
+      const like = `%${q.search.trim()}%`;
+      where.push('(s.trackingNumber LIKE ? OR s.clientName LIKE ? OR s.clientPhone LIKE ? OR sp.reference LIKE ? OR sp.transactionReference LIKE ?)');
+      params.push(like, like, like, like, like);
+    }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    // Totaux : seulement l'argent réellement encaissé (les versements annulés ne comptent pas, sauf si on filtre les annulés)
+    const tw = status === 'ALL' ? (where.length ? `${w} AND sp.status = 'SUCCESS'` : "WHERE sp.status = 'SUCCESS'") : w;
+    const from = `FROM shipment_payments sp
+      JOIN shipments s ON s.id = sp.shipmentId COLLATE utf8mb4_unicode_ci
+      LEFT JOIN branches b ON b.id = sp.branchId COLLATE utf8mb4_unicode_ci
+      LEFT JOIN cities c ON c.id = b.cityId COLLATE utf8mb4_unicode_ci
+      LEFT JOIN users u ON u.id = sp.collectedById COLLATE utf8mb4_unicode_ci
+      LEFT JOIN users cu ON cu.id = sp.cancelledById COLLATE utf8mb4_unicode_ci`;
+    // (COLLATE : les tables n'ont pas toutes le même interclassement sur favor_db)
+    const [rows, count, byBranch, byMethod, byCurrency] = await Promise.all([
+      this.m.query(
+        `SELECT sp.id, sp.reference, sp.shipmentId, s.trackingNumber, s.clientName, s.clientPhone,
+                sp.amount, sp.currency, sp.method, sp.provider, sp.phone, sp.transactionReference, sp.proofUrl, sp.note,
+                sp.status, sp.paidAt, sp.createdAt, sp.branchId,
+                COALESCE(b.name, sp.branchName) AS branchName, c.name AS branchCity,
+                sp.collectedById, u.fullName AS collectedByName,
+                sp.cancelledAt, sp.cancelledById, cu.fullName AS cancelledByName, sp.cancelReason,
+                s.shippingPrice AS amountDue, s.amountPaid AS shipmentAmountPaid, s.balanceDue AS shipmentBalanceDue, s.paymentStatus AS shipmentPaymentStatus
+           ${from} ${w}
+          ORDER BY COALESCE(sp.paidAt, sp.createdAt) DESC
+          LIMIT ? OFFSET ?`,
+        [...params, limit, (page - 1) * limit],
+      ),
+      this.m.query(`SELECT COUNT(*) AS n ${from} ${w}`, params),
+      this.m.query(
+        `SELECT sp.branchId, COALESCE(b.name, sp.branchName, 'Branche non précisée') AS branchName, c.name AS branchCity, sp.currency, SUM(sp.amount) AS amount, COUNT(*) AS count
+           ${from} ${tw} GROUP BY sp.branchId, COALESCE(b.name, sp.branchName, 'Branche non précisée'), c.name, sp.currency ORDER BY amount DESC`,
+        params,
+      ),
+      this.m.query(`SELECT sp.method, sp.currency, SUM(sp.amount) AS amount, COUNT(*) AS count ${from} ${tw} GROUP BY sp.method, sp.currency`, params),
+      this.m.query(`SELECT sp.currency, SUM(sp.amount) AS amount, COUNT(*) AS count ${from} ${tw} GROUP BY sp.currency`, params),
+    ]);
+    const num = (x: any) => ({ ...x, amount: r2(x.amount), count: Number(x.count) });
+    const total = Number(count[0]?.n || 0);
+    return {
+      message: 'Versements des shipments.',
+      data: rows.map((x: any) => ({
+        ...x,
+        amount: r2(x.amount),
+        amountDue: x.amountDue == null ? null : r2(x.amountDue),
+        shipmentAmountPaid: r2(x.shipmentAmountPaid),
+        shipmentBalanceDue: x.shipmentBalanceDue == null ? null : r2(x.shipmentBalanceDue),
+      })),
+      totals: { byCurrency: byCurrency.map(num), byBranch: byBranch.map(num), byMethod: byMethod.map(num) },
+      meta: { page, limit, total, hasMore: page * limit < total },
     };
   }
 

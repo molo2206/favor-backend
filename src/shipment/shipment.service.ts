@@ -877,8 +877,8 @@ export class ShipmentService {
         `SELECT sp.reference, sp.amount, sp.currency, sp.method, sp.provider, sp.transactionReference, sp.paidAt, sp.createdAt,
                 COALESCE(b.name, sp.branchName) AS branchName, c.name AS branchCity
            FROM shipment_payments sp
-           LEFT JOIN branches b ON b.id = sp.branchId
-           LEFT JOIN cities c ON c.id = b.cityId
+           LEFT JOIN branches b ON b.id = sp.branchId COLLATE utf8mb4_unicode_ci
+           LEFT JOIN cities c ON c.id = b.cityId COLLATE utf8mb4_unicode_ci
           WHERE sp.shipmentId = ? AND sp.status = 'SUCCESS' ORDER BY COALESCE(sp.paidAt, sp.createdAt) ASC`,
         [shipment.id],
       );
@@ -3372,8 +3372,8 @@ export class ShipmentService {
         `SELECT sp.reference, sp.amount, sp.currency, sp.method, sp.provider, sp.transactionReference, sp.paidAt, sp.createdAt,
                 COALESCE(b.name, sp.branchName) AS branchName, c.name AS branchCity
            FROM shipment_payments sp
-           LEFT JOIN branches b ON b.id = sp.branchId
-           LEFT JOIN cities c ON c.id = b.cityId
+           LEFT JOIN branches b ON b.id = sp.branchId COLLATE utf8mb4_unicode_ci
+           LEFT JOIN cities c ON c.id = b.cityId COLLATE utf8mb4_unicode_ci
           WHERE sp.shipmentId = ? AND sp.status = 'SUCCESS' ORDER BY COALESCE(sp.paidAt, sp.createdAt) ASC`,
         [shipment.id],
       );
