@@ -1,3 +1,4 @@
+import { OrderExpeditionModule } from 'src/order-expedition/order-expedition.module';
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -52,6 +53,7 @@ import { OrderAvailabilityController } from './order-availability.controller';
 
 @Module({
   imports: [
+    forwardRef(() => OrderExpeditionModule), // 📦 expédition des commandes SHOP (vendeurs éloignés)
     TypeOrmModule.forFeature([
       OrderEntity,
       OrderItemEntity,

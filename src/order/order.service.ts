@@ -22,6 +22,7 @@ import { UserEntity } from 'src/users/entities/user.entity';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { OrderItemEntity } from 'src/order-item/entities/order-item.entity';
 import { SubOrderEntity } from 'src/sub-order/entities/sub-order.entity';
+import { OrderExpeditionService } from 'src/order-expedition/order-expedition.service';
 import { SubOrderItemEntity } from 'src/sub-order-item/entities/sub-order-item.entity';
 import { Product } from 'src/products/entities/product.entity';
 import { AddressUser } from 'src/address-user/entities/address-user.entity';
@@ -113,6 +114,8 @@ export class OrderService implements OnModuleInit {
     @InjectRepository(OrderEntity) private readonly orderRepo: Repository<OrderEntity>,
     @InjectRepository(OrderItemEntity) private readonly orderItemRepo: Repository<OrderItemEntity>,
     @InjectRepository(SubOrderEntity) private readonly subOrderRepo: Repository<SubOrderEntity>,
+    @Inject(forwardRef(() => OrderExpeditionService))
+    private readonly orderExpedition: OrderExpeditionService,
     @InjectRepository(SubOrderItemEntity) private readonly subOrderItemRepo: Repository<SubOrderItemEntity>,
     @InjectRepository(Product) private readonly productRepo: Repository<Product>,
     @InjectRepository(CompanyEntity) private readonly companyRepo: Repository<CompanyEntity>,
@@ -963,6 +966,9 @@ export class OrderService implements OnModuleInit {
         }
       }
     } catch { /* best-effort */ }
+
+    // 📦 Commande SHOP : vendeurs éloignés de l'adresse → groupes d'expédition par ville de départ (ne bloque jamais)
+    await this.orderExpedition.planForOrder(finalOrder.id, (createOrderDto as any).expeditions, user);
 
     return finalOrder;
   }
@@ -2301,14 +2307,20 @@ export class OrderService implements OnModuleInit {
         }),
       );
     }
-    // ✅ AJOUT : impossible de valider une commande sans frais de livraison (> 0)
-    if (
-      dto.status === OrderStatus.VALIDATED &&
-      (!order.shippingCost || Number(order.shippingCost) <= 0)
-    ) {
-      throw new BadRequestException(
-        this.i18nService.translate('order.shipping_cost_required_for_validation', lang),
-      );
+    // ✅ Impossible de valider sans frais de livraison (> 0) — seulement s'il y a des vendeurs en LIVRAISON LOCALE.
+    //    📦 Les vendeurs éloignés partent en expédition : il leur faut une entreprise d'expédition choisie.
+    if (dto.status === OrderStatus.VALIDATED) {
+      const exp = await this.orderExpedition.validationState(orderId);
+      if (exp.missingCompany > 0) {
+        throw new BadRequestException(
+          `Choisissez l'entreprise d'expédition (${exp.missingCompany} groupe(s) d'expédition sans entreprise).`,
+        );
+      }
+      if (exp.hasLocal && (!order.shippingCost || Number(order.shippingCost) <= 0)) {
+        throw new BadRequestException(
+          this.i18nService.translate('order.shipping_cost_required_for_validation', lang),
+        );
+      }
     }
 
     // ============================================================
@@ -2374,6 +2386,11 @@ export class OrderService implements OnModuleInit {
     // ✅ SAUVEGARDER
     // ============================================================
     const updatedOrder = await this.orderRepo.save(order);
+
+    // 📦 Validation : un shipment par groupe d'expédition (au nom de l'entreprise choisie) + un supply par vendeur
+    if (dto.status === OrderStatus.VALIDATED) {
+      await this.orderExpedition.onOrderValidated(orderId, user);
+    }
 
     // ============================================================
     // ✅ NOTIFICATIONS (changement de statut uniquement)

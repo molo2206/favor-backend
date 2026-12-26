@@ -36,6 +36,10 @@ export class OrderEntity {
   @Column('decimal', { precision: 10, scale: 2, nullable: true, default: 0 })
   shippingCost?: number;
 
+  /** 📦 Frais d'expédition : somme des colis des groupes d'expédition (payés sur les shipments) */
+  @Column('decimal', { precision: 12, scale: 2, nullable: true, default: 0 })
+  expeditionCost?: number;
+
   @Column({ type: 'enum', enum: CompanyType })
   type: CompanyType;
 

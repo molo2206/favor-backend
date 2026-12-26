@@ -17,8 +17,16 @@ import { CreateOrderItemDto } from 'src/order-item/dto/create-order-item.dto';
 import { CompanyType } from 'src/company/enum/type.company.enum';
 import { CompanyActivity } from 'src/company/enum/activity.company.enum';
 import { PaymentMethod } from 'src/operation/enum/payment-method.enum';
+import { OrderExpeditionChoiceDto } from 'src/order-expedition/order-expedition.dto';
 
 export class CreateOrderDto {
+  /** 📦 Expédition (commande SHOP) : entreprise d'expédition choisie par ville de départ des vendeurs éloignés */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => OrderExpeditionChoiceDto)
+  expeditions?: OrderExpeditionChoiceDto[];
+
   @Type(() => Number)
   @IsNumber()
   @IsNotEmpty()

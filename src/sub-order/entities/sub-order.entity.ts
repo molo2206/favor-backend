@@ -39,6 +39,24 @@ export class SubOrderEntity {
   })
   status: OrderStatus;
 
+  /** 📦 Groupe d'expédition (vendeur éloigné de l'adresse de livraison) — vide = livraison locale */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  expeditionGroupId?: string | null;
+
+  /** Remise à l'entreprise d'expédition : DROP_OFF (le vendeur apporte) ou PICKUP (ramassage) */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  handoverMode?: string | null;
+
+  /** WAITING (attendu) ou RECEIVED (reçu à la branche de l'entreprise d'expédition) */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  handoverStatus?: string | null;
+
+  @Column({ type: 'datetime', precision: 6, nullable: true })
+  handoverReceivedAt?: Date | null;
+
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  handoverReceivedById?: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 
