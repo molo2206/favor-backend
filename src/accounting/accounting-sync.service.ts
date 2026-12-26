@@ -36,7 +36,7 @@ interface Built {
   pendingReason?: string | null;
 }
 
-interface SyncStats {
+export interface SyncStats {
   posted: number;
   pending: number;
   reversed: number;
