@@ -105,6 +105,7 @@ import { NotificationIntelligenceModule } from './notification/notification-inte
 import { MealsModule } from './voyage/meal/meals.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { HolidayGreetingsModule } from './holiday-greetings/holiday-greetings.module';
+import { AccountingModule } from './accounting/accounting.module';
 import { I18nModule } from './libs/common/src';
 import { FpayModule } from './fpay/fpay.module';
 import { ExchangeRateModule } from './Exchange/exchange-rate.module';
@@ -147,6 +148,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     }),
     ScheduleModule.forRoot(),
     HolidayGreetingsModule, // ✅ messages de fêtes automatiques
+    AccountingModule, // comptabilité SYSCOHADA
     WhatsAppModule, // 📲 WhatsApp global (notifications, SMS, mails, auth…)
     MessageLogModule, // 📜 Registre des SMS sortants
     AgencyModule, // 🏢 Billetterie + Transfert d'argent + clients/prospects agence

@@ -82,6 +82,9 @@ export enum NotificationType {
   CHAT_REACTION = 'chat_reaction',
   CHAT_GROUP_ADDED = 'chat_group_added',
   CHAT_GROUP_REMOVED = 'chat_group_removed',
+  CHAT_REPORT_NEW = 'chat_report_new', // 🚩 nouveau signalement (service de traitement)
+  CHAT_REPORT_UPDATE = 'chat_report_update', // 🚩 signalement traité (signaleur)
+  CHAT_MODERATION = 'chat_moderation', // 🚩 avertissement / message retiré / suspension (auteur)
 }
 
 /** Types de notifications appartenant au chat back-office */

@@ -220,7 +220,7 @@ export class HolidayGreetingsService implements OnModuleInit {
     return { message: 'Message de fête mis à jour.', data: await this.one(g.id) };
   }
 
-  /** Test : seulement à l'admin connecté */
+  /** Test : seulement à l'admin connecté — répond tout de suite, l'envoi se fait en arrière-plan */
   async test(id: string, user: UserEntity) {
     const g = await this.one(id);
     const year = localNow().year;
@@ -228,9 +228,20 @@ export class HolidayGreetingsService implements OnModuleInit {
     const body = this.render(g.body, year);
     const imageUrl = await this.imageUrlOf(g);
     const data = { type: NotificationType.HOLIDAY_GREETING, category: 'holiday_greeting', code: g.code, test: 'true', ...(imageUrl ? { imageUrl } : {}) };
-    await this.notifications.sendAndSaveNotificationToUsers([user.id], `[Test] ${title}`, body, NotificationType.HOLIDAY_GREETING, data, { channels: ALL_APPS });
-    const reached = await this.fcm.sendPushToUsers([user.id], `[Test] ${title}`, body, data, { imageUrl, channels: ALL_APPS }).catch(() => []);
-    return { message: 'Message de test envoyé à vous seul.', data: { title, body, imageUrl, devices: Array.isArray(reached) ? reached.length : reached } };
+    void (async () => {
+      try {
+        await this.notifications.sendAndSaveNotificationToUsers([user.id], `[Test] ${title}`, body, NotificationType.HOLIDAY_GREETING, data, { channels: ALL_APPS });
+      } catch (e: any) {
+        this.logger.warn(`Test « ${g.label} » (application) : ${e?.message}`);
+      }
+      try {
+        const reached: any = await this.fcm.sendPushToUsers([user.id], `[Test] ${title}`, body, data, { imageUrl, channels: ALL_APPS });
+        this.logger.log(`Test « ${g.label} » : ${Array.isArray(reached) ? reached.length : reached ?? 0} appareil(s) atteint(s) pour ${user.id}.`);
+      } catch (e: any) {
+        this.logger.warn(`Test « ${g.label} » (push) : ${e?.message}`);
+      }
+    })();
+    return { message: 'Message de test en cours d\'envoi à vous seul (notification push + dans l\'application).', data: { title, body, imageUrl } };
   }
 
   /** Envoyer maintenant à tout le monde (une fois par an) */
@@ -244,7 +255,8 @@ export class HolidayGreetingsService implements OnModuleInit {
       .where('id = :id AND (lastSentYear IS NULL OR lastSentYear <> :y)', { id: g.id, y: year })
       .execute();
     if (!claim.affected) throw new BadRequestException(`« ${g.label} » a déjà été envoyé en ${year}.`);
-    const res = await this.broadcast(g, year);
-    return { message: `« ${g.label} » envoyé.`, data: res };
+    // Envoi à tout le monde en arrière-plan (peut prendre plusieurs minutes) : la réponse ne l'attend pas
+    void this.broadcast(g, year).catch((e: any) => this.logger.error(`Envoi « ${g.label} » : ${e?.message}`));
+    return { message: `« ${g.label} » : envoi en cours à tous les utilisateurs. Le résultat (appareils, utilisateurs) s'affiche dans la liste quand c'est fini.`, data: { id: g.id, year } };
   }
 }

@@ -16,6 +16,7 @@ import { ChatParticipantEntity } from '../entities/chat-participant.entity';
 import { ChatMessageEntity } from '../entities/chat-message.entity';
 import { ChatAttachmentEntity } from '../entities/chat-attachment.entity';
 import { ChatReactionEntity } from '../entities/chat-reaction.entity';
+import { ChatSuspensionEntity } from '../entities/chat-report.entity';
 import {
   AttachmentType,
   ConversationType,
@@ -125,6 +126,8 @@ export class ChatService {
     private readonly userRepo: Repository<UserEntity>,
     @InjectRepository(EmployeeEntity)
     private readonly employeeRepo: Repository<EmployeeEntity>,
+    @InjectRepository(ChatSuspensionEntity)
+    private readonly suspensionRepo: Repository<ChatSuspensionEntity>,
     private readonly realtime: ChatRealtimeService,
     private readonly filesService: FilesService,
     private readonly notificationsService: NotificationsService,
@@ -977,6 +980,14 @@ export class ChatService {
       throw new BadRequestException('Message vide');
     }
 
+    // ⛔ Suspension du chat (modération) : lecture seule
+    try {
+      await this.assertCanWrite(actor.id);
+    } catch (e) {
+      await this.cleanupTemp(files);
+      throw e;
+    }
+
     let conversation: ChatConversationEntity;
     let participant: ChatParticipantEntity;
     try {
@@ -1235,6 +1246,7 @@ export class ChatService {
     if (m.isDeleted) throw new BadRequestException('Message supprimé');
     if (m.type === MessageType.SYSTEM) throw new BadRequestException('Message système non modifiable');
     await this.assertParticipant(actor.id, m.conversationId);
+    await this.assertCanWrite(actor.id);
 
     const maxHours = Number(this.configService.get<string>('CHAT_EDIT_WINDOW_HOURS') || 48);
     if (Date.now() - new Date(m.createdAt).getTime() > maxHours * 3600 * 1000) {
@@ -1288,7 +1300,10 @@ export class ChatService {
     }
 
     // Fichiers physiques (sauf s'ils sont partagés par un transfert)
+    // 🚩 Un message signalé garde ses fichiers : la copie du signalement y renvoie (preuve)
+    const reported = await this.isMessageReported(m.id);
     for (const a of m.attachments ?? []) {
+      if (reported) break;
       const usages = await this.attRepo.count({ where: { url: a.url } });
       if (usages <= 1) await this.filesService.deleteFileByUrl(a.url);
     }
@@ -1396,6 +1411,7 @@ export class ChatService {
     const source = await this.msgRepo.findOne({ where: { id: messageId }, relations: ['attachments'] });
     if (!source || source.isDeleted) throw new NotFoundException('Message introuvable');
     await this.assertParticipant(actor.id, source.conversationId, true);
+    await this.assertCanWrite(actor.id);
 
     const results: any[] = [];
     for (const cid of [...new Set(conversationIds)]) {
@@ -1648,6 +1664,42 @@ export class ChatService {
       .leftJoinAndSelect('rt.attachments', 'rta');
   }
 
+  // ============================================================
+  // 🚩 MODÉRATION
+  // ============================================================
+
+  /** Suspension en cours (la plus longue), ou null */
+  async getActiveSuspension(userId: string): Promise<ChatSuspensionEntity | null> {
+    return this.suspensionRepo
+      .createQueryBuilder('s')
+      .where('s.userId = :userId', { userId })
+      .andWhere('s.liftedAt IS NULL')
+      .andWhere('s.startsAt <= :now AND s.endsAt > :now', { now: new Date() })
+      .orderBy('s.endsAt', 'DESC')
+      .getOne();
+  }
+
+  /** ⛔ Refuse l'écriture pendant une suspension du chat */
+  async assertCanWrite(userId: string) {
+    const s = await this.getActiveSuspension(userId);
+    if (!s) return;
+    const until = new Intl.DateTimeFormat('fr-FR', {
+      timeZone: this.configService.get<string>('APP_TIMEZONE') || 'Africa/Lubumbashi',
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(s.endsAt);
+    throw new ForbiddenException(`Vous êtes suspendu du chat jusqu'au ${until}. Vous pouvez lire, mais pas écrire.`);
+  }
+
+  private async isMessageReported(messageId: string): Promise<boolean> {
+    try {
+      const rows = await this.dataSource.query('SELECT 1 FROM bo_chat_reports WHERE messageId = ? LIMIT 1', [messageId]);
+      return Array.isArray(rows) && rows.length > 0;
+    } catch {
+      return false; // table pas encore créée
+    }
+  }
+
   async assertParticipant(userId: string, conversationId: string, allowLeft = false) {
     const participant = await this.partRepo.findOne({
       where: { conversationId, userId },
@@ -1861,7 +1913,7 @@ export class ChatService {
   }
 
   previewText(m: Pick<ChatMessageEntity, 'type' | 'content' | 'attachments' | 'isDeleted'>): string {
-    if (m.isDeleted) return 'Message supprimé';
+    if (m.isDeleted) return (m as any).metadata?.moderated ? 'Message retiré par la modération' : 'Message supprimé';
     const text = m.content?.trim();
     const count = m.attachments?.length ?? 0;
     const label = (() => {
@@ -1978,6 +2030,8 @@ export class ChatService {
       editedAt: m.editedAt ?? null,
       isPinned: m.isPinned,
       isDeleted: deleted,
+      /** 🚩 Retiré par la modération (afficher « Message retiré par la modération ») */
+      isModerated: deleted && !!(m.metadata as any)?.moderated,
       createdAt: m.createdAt,
     };
   }

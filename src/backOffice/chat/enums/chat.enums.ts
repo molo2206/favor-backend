@@ -30,3 +30,34 @@ export enum AttachmentType {
   DOCUMENT = 'DOCUMENT',
   OTHER = 'OTHER',
 }
+
+// ============================================================
+// 🚩 SIGNALEMENT DES MESSAGES
+// ============================================================
+
+/** Motifs de signalement d'un message du chat back-office */
+export enum ChatReportReason {
+  HARASSMENT = 'HARASSMENT', // harcèlement
+  HATE = 'HATE', // propos haineux ou discriminatoires
+  SEXUAL = 'SEXUAL', // contenu sexuel
+  THREAT = 'THREAT', // menace
+  SPAM = 'SPAM',
+  CONFIDENTIAL = 'CONFIDENTIAL', // fuite d'informations confidentielles
+  OTHER = 'OTHER', // autre (précisions obligatoires)
+}
+
+export enum ChatReportStatus {
+  PENDING = 'PENDING', // à traiter
+  REVIEWED = 'REVIEWED', // vu, sans action
+  ACTION_TAKEN = 'ACTION_TAKEN', // message masqué, avertissement ou suspension
+  DISMISSED = 'DISMISSED', // rejeté
+}
+
+/** Décision prise par le service de traitement */
+export enum ChatReportDecision {
+  DISMISS = 'DISMISS', // rejeté
+  REVIEWED = 'REVIEWED', // vu
+  HIDE = 'HIDE', // message masqué pour tous
+  WARN = 'WARN', // avertissement à l'auteur
+  SUSPEND = 'SUSPEND', // suspension du chat (lecture seule)
+}

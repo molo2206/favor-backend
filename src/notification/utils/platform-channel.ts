@@ -110,6 +110,9 @@ const DEFAULT_CHANNELS: Partial<Record<NotificationType, NotificationChannel[]>>
   [NotificationType.CHAT_REACTION]: ['group'],
   [NotificationType.CHAT_GROUP_ADDED]: ['group'],
   [NotificationType.CHAT_GROUP_REMOVED]: ['group'],
+  [NotificationType.CHAT_REPORT_NEW]: ['group'],
+  [NotificationType.CHAT_REPORT_UPDATE]: ['group'],
+  [NotificationType.CHAT_MODERATION]: ['group'],
   // 🏢 Média (Favor Group) : équipe/managers dans Favor Group + prestataires sur l'app mobile
   [NotificationType.MEDIA_ASSIGNMENT]: ['group', 'mobile'],
   [NotificationType.MEDIA_PROJECT_UPDATE]: ['group', 'mobile'],
