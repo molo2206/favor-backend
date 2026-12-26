@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { NotificationsService } from 'src/notification/notifications.service';
@@ -43,19 +43,59 @@ export class RequisitionsCommonService {
   }
 
   /**
-   * Réquisition mise à disposition de CETTE entreprise (service commercial).
+   * 🏢 Seule une entreprise FavorGroup (company.typePlatform = 'FavorGroup') qui a ELLE-MÊME la permission
+   * RELEASED_REQUISITIONS (company_has_resource, active) traite les réquisitions.
+   * L'utilisateur doit en plus avoir la permission (vérifiée par le guard).
+   */
+  async assertGroupCompany(companyId: string) {
+    const rows = await this.dataSource.query('SELECT typePlatform FROM company WHERE id = ? LIMIT 1', [companyId]);
+    if (!rows[0] || String(rows[0].typePlatform) !== 'FavorGroup') {
+      throw new ForbiddenException('Les réquisitions sont traitées seulement par le service commercial de Favor Group.');
+    }
+    const perm = await this.dataSource.query(
+      `SELECT 1 FROM company_has_resource chr JOIN resources rs ON rs.id = chr.resourceId
+        WHERE chr.companyId = ? AND rs.name = 'RELEASED_REQUISITIONS' AND chr.status = 1 AND (chr.can_read = 1 OR chr.can_manage = 1)
+        LIMIT 1`,
+      [companyId],
+    );
+    if (!perm[0]) throw new ForbiddenException("Votre entreprise n'a pas la permission « Réquisitions ».");
+  }
+
+  /**
+   * Réquisition vue par le service commercial de Favor Group (toutes, directement dès leur création).
    * write = true : refusée si le service commercial a déjà validé la fin du traitement.
    */
   async loadForCompany(id: string, companyId: string, write = true): Promise<ClientRequisition> {
-    const r = await this.m.findOne(ClientRequisition, { where: { id, availableToCommercial: true, releasedToCommercialCompanyId: companyId } as any });
-    if (!r) throw new NotFoundException('Réquisition introuvable ou non mise à disposition de votre entreprise.');
+    await this.assertGroupCompany(companyId);
+    const r = await this.m.findOne(ClientRequisition, { where: { id } });
+    if (!r) throw new NotFoundException('Réquisition introuvable.');
     if (write && r.commercialClosedAt) throw new BadRequestException('Traitement terminé : cette réquisition est en lecture seule.');
     return r;
   }
 
-  /** Notification à l'entreprise qui gère la réquisition : l'agent attribué, sinon son service commercial — n'échoue jamais */
+  /** Utilisateurs d'une entreprise (propriétaire et membres) — pour prévenir un fournisseur */
+  async companyUserIds(companyId: string, limit = 50): Promise<string[]> {
+    const rows = await this.dataSource.query('SELECT DISTINCT userId AS id FROM user_has_company WHERE companyId = ? AND userId IS NOT NULL LIMIT ?', [companyId, limit]);
+    return rows.map((x: any) => String(x.id)).filter(Boolean);
+  }
+
+  /** Notification à des utilisateurs (application + push) — n'échoue jamais */
+  async notifyUsers(ids: string[], title: string, body: string, payload: Record<string, any>, tag: string) {
+    const list = [...new Set(ids.filter(Boolean))];
+    if (!list.length) return;
+    try {
+      await this.notifications.sendAndSaveNotificationToUsers(list, title, body, NotificationType.ORDER_UPDATED, payload);
+      void this.fcm
+        .sendPushToUsers(list, title, body, { type: NotificationType.ORDER_UPDATED, ...payload }, { tag })
+        .catch((e) => this.logger.warn(`Push réquisition: ${e?.message}`));
+    } catch (e: any) {
+      this.logger.warn(`Notification réquisition non envoyée: ${e?.message}`);
+    }
+  }
+
+  /** Notification au service commercial de Favor Group : l'agent attribué, sinon ceux qui ont la permission — n'échoue jamais */
   async notifyCompany(r: ClientRequisition, title: string, body: string, event: string) {
-    if (!r.availableToCommercial || !r.releasedToCommercialCompanyId || r.commercialClosedAt) return;
+    if (r.commercialClosedAt) return;
     try {
       let ids: string[] = r.assignedToId ? [r.assignedToId] : [];
       if (!ids.length) {
@@ -64,9 +104,10 @@ export class RequisitionsCommonService {
              FROM company_has_user_resource chur
              JOIN user_has_company uhc ON uhc.id = chur.userCompanyId
              JOIN resources rs ON rs.id = chur.resourceId
-            WHERE uhc.companyId = ? AND rs.name = 'RELEASED_REQUISITIONS' AND chur.status = 1 AND (chur.can_read = 1 OR chur.can_manage = 1)
+             JOIN company c ON c.id = uhc.companyId
+             JOIN company_has_resource chr ON chr.companyId = c.id AND chr.resourceId = rs.id AND chr.status = 1 AND (chr.can_read = 1 OR chr.can_manage = 1)
+            WHERE c.typePlatform = 'FavorGroup' AND rs.name = 'RELEASED_REQUISITIONS' AND chur.status = 1 AND (chur.can_read = 1 OR chur.can_manage = 1)
             LIMIT 50`,
-          [r.releasedToCommercialCompanyId],
         );
         ids = rows.map((x: any) => String(x.id)).filter(Boolean);
       }

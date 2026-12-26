@@ -122,26 +122,15 @@ export class UpdateRequisitionItemDto {
 }
 
 export class OfferLineDto {
-  /** Produit de la demande concerné (facultatif : une ligne peut être ajoutée librement) */
-  @IsOptional() @IsUUID() itemId?: string;
-  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  /** Produit de la demande : son fournisseur retenu et le produit du catalogue donnent le nom et le PRIX (prix du catalogue) */
+  @IsUUID() itemId: string;
   @Type(() => Number) @IsInt() @Min(1) quantity: number;
-  /** Prix unitaire (USD) */
-  @Type(() => Number) @IsNumber() @Min(0) unitPrice: number;
-  /** Fournisseur du carnet (son nom est repris automatiquement) */
-  @IsOptional() @IsUUID() supplierId?: string;
-  /** Ou un nom libre (fournisseur pas encore enregistré) */
-  @IsOptional() @IsString() @MaxLength(150) supplierName?: string;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
 }
 
 export class CreateOfferDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => OfferLineDto)
   lines: OfferLineDto[];
-  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) deliveryFee?: number;
-  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) serviceFee?: number;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(365) deliveryDays?: number;
-  @IsOptional() @IsDateString() validUntil?: string;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
 }
 
@@ -272,11 +261,13 @@ export class RateSupplierDto {
   @IsOptional() @IsUUID() requisitionId?: string;
 }
 
-/** 🏭 Fournisseur trouvé pour un produit d'une réquisition */
+/** 🏭 Fournisseur d'un produit : une entreprise de la table company, et le produit de son catalogue */
 export class AddItemSupplierDto {
-  @IsUUID() supplierId: string;
-  /** Prix d'achat unitaire (USD) */
-  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) unitCost?: number;
+  /** Entreprise fournisseur */
+  @IsUUID() supplierCompanyId: string;
+  /** Produit de son catalogue (peut être choisi plus tard) */
+  @IsOptional() @IsUUID() productId?: string;
+  @IsOptional() @IsUUID() variationId?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) availableQuantity?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(365) deliveryDays?: number;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
@@ -285,7 +276,9 @@ export class AddItemSupplierDto {
 }
 
 export class UpdateItemSupplierDto {
-  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) unitCost?: number;
+  /** Choisir (ou changer) le produit du catalogue de l'entreprise fournisseur */
+  @IsOptional() @IsUUID() productId?: string;
+  @IsOptional() @IsUUID() variationId?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) availableQuantity?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(365) deliveryDays?: number;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
@@ -295,4 +288,28 @@ export class UpdateItemSupplierDto {
 /** ✅ Valider la fin du traitement (service commercial) */
 export class CloseRequisitionDto {
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
+}
+
+// ============================================================
+// 🏢 FOURNISSEURS = ENTREPRISES · 📦 PRODUITS DU CATALOGUE · 🛒 COMMANDE
+// ============================================================
+export class SupplierCompaniesQueryDto {
+  /** Nom ou téléphone de l'entreprise */
+  @IsOptional() @IsString() @MaxLength(100) search?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+}
+
+export class SupplierProductsQueryDto {
+  @IsOptional() @IsString() @MaxLength(100) search?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+}
+
+/** 🛒 Créer la commande à partir de l'offre acceptée */
+export class CreateRequisitionOrderDto {
+  /** Adresse enregistrée du client (address_user) */
+  @IsUUID() addressUserId: string;
+  /** Numéro WhatsApp du client (facultatif) */
+  @IsOptional() @Transform(cleanPhone) @Matches(PHONE, { message: 'Numéro WhatsApp invalide' }) whatsappNumber?: string;
 }

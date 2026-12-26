@@ -4,8 +4,9 @@ export enum RequisitionStatus {
   NEW = 'NEW', // nouvelle demande
   IN_PROGRESS = 'IN_PROGRESS', // prise en charge, recherche en cours
   OFFER_SENT = 'OFFER_SENT', // au moins une offre envoyée au client
-  ACCEPTED = 'ACCEPTED', // le client a accepté une offre (à payer)
-  PAID = 'PAID', // payée en entier
+  ACCEPTED = 'ACCEPTED', // le client a accepté une offre : le commercial crée la commande
+  ORDERED = 'ORDERED', // 🛒 commande créée : Help la traite (paiement, livraison)
+  PAID = 'PAID', // (ancien) payée dans la réquisition
   DELIVERED = 'DELIVERED', // livrée au client
   NOT_FOUND = 'NOT_FOUND', // produits introuvables : demande clôturée
   CANCELLED = 'CANCELLED', // annulée (client ou back-office)
@@ -59,3 +60,4 @@ export const REQ_OPEN = [RequisitionStatus.NEW, RequisitionStatus.IN_PROGRESS, R
 
 /** Ressource de permission : la même que la gestion des commandes */
 export const REQUISITIONS_RESOURCE = 'ORDERS';
+

@@ -9,6 +9,7 @@ const num = { to: (v: any) => v, from: (v: any) => (v === null || v === undefine
  */
 @Entity('client_requisition_item_suppliers')
 @Index('uq_creq_item_supplier', ['itemId', 'supplierId'], { unique: true })
+@Index('idx_creq_item_sup_company', ['supplierCompanyId'])
 @Index('idx_creq_item_sup_req', ['requisitionId'])
 export class ClientRequisitionItemSupplier {
   @PrimaryGeneratedColumn('uuid')
@@ -20,8 +21,20 @@ export class ClientRequisitionItemSupplier {
   @Column({ type: 'varchar', length: 36 })
   itemId: string;
 
-  @Column({ type: 'varchar', length: 36 })
-  supplierId: string;
+  /** (Ancien) fournisseur du carnet — n'est plus utilisé pour les nouvelles lignes */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  supplierId?: string | null;
+
+  /** 🏢 Entreprise fournisseur (table company) */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  supplierCompanyId?: string | null;
+
+  /** 📦 Produit du catalogue de l'entreprise fournisseur */
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  productId?: string | null;
+
+  @Column({ type: 'varchar', length: 36, nullable: true })
+  variationId?: string | null;
 
   /** Prix d'achat unitaire chez ce fournisseur (USD) */
   @Column({ type: 'decimal', precision: 14, scale: 2, nullable: true, transformer: num })

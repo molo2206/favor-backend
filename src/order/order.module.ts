@@ -104,9 +104,10 @@ import { OrderAvailabilityController } from './order-availability.controller';
     DeliveryController,
   ],
   exports: [
+    OrderService, // 🛒 utilisé par les réquisitions (« Créer la commande »)
     PushNotificationHelper,
     OrderDeliveryService,        // 🔥 RENOMMÉ
     BranchDeliveryService,
   ],
 })
-export class OrderModule { }
+export class OrderModule { }

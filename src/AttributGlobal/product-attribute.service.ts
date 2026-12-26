@@ -58,6 +58,9 @@ export interface OrderItemSelection {
 
 const MAX_GENERATED_VARIATIONS = 200;
 
+/** 📦 Quantité mise par défaut quand le stock d'une variation est vide */
+const DEFAULT_VARIATION_STOCK = 10;
+
 @Injectable()
 export class ProductAttributeService {
   private readonly logger = new Logger(ProductAttributeService.name);
@@ -640,12 +643,19 @@ export class ProductAttributeService {
     else if (isNew) variation.wholesalePrice = Number(product.gros ?? variation.retailPrice ?? 0);
 
     // ---------- Stock / dimensions ----------
-    const stock = this.toNumber(dto.stock);
-    if (stock !== undefined) {
+    // 📦 Quantité vide → 10 par défaut :
+    //   • création : vide (absente, null, '') ou 0 → 10 ;
+    //   • modification : envoyée vide (null ou '') → 10 ; absente → inchangée ; 0 envoyé → 0 (rupture voulue).
+    const rawStock = (dto as any).stock;
+    const sentEmpty = rawStock === null || (typeof rawStock === 'string' && rawStock.trim() === '');
+    const stock = this.toNumber(rawStock);
+    if (isNew && (stock === undefined || stock === 0)) {
+      variation.stock = DEFAULT_VARIATION_STOCK;
+    } else if (!isNew && sentEmpty) {
+      variation.stock = DEFAULT_VARIATION_STOCK;
+    } else if (stock !== undefined) {
       if (stock < 0) throw new BadRequestException(this.t('attribute.variation_stock_invalid', lang));
       variation.stock = Math.floor(stock);
-    } else if (isNew) {
-      variation.stock = 0;
     }
     for (const key of ['weight', 'length', 'width', 'height'] as const) {
       if (dto[key] !== undefined) {
@@ -941,7 +951,7 @@ export class ProductAttributeService {
             sku: await this.generateUniqueSku(manager, skuBase),
             retailPrice: Math.max(0, baseRetail + adjustment),
             wholesalePrice: Math.max(0, baseWholesale + adjustment),
-            stock: this.toNumber(dto.stock) ?? 0,
+            stock: this.toNumber(dto.stock), // vide → 10 (voir upsertVariation)
             isActive: true,
             position: position++,
             attributeValues: combo.map((c) => ({ attributeId: c.attributeId, attributeValueId: c.attributeValueId })),

@@ -9,9 +9,13 @@ export type RequisitionOfferLine = {
   quantity: number;
   unitPrice: number;
   total: number;
-  /** Fournisseur du carnet (requisition_suppliers) */
+  /** (Ancien) fournisseur du carnet */
   supplierId?: string | null;
   supplierName?: string | null;
+  /** 🏢 Entreprise fournisseur et 📦 produit de son catalogue (prix du catalogue) */
+  supplierCompanyId?: string | null;
+  productId?: string | null;
+  variationId?: string | null;
   note?: string | null;
 };
 
@@ -52,6 +56,10 @@ export class ClientRequisitionOffer {
 
   @Column({ type: 'varchar', length: 1000, nullable: true })
   note?: string | null;
+
+  /** Devise de l'offre : celle des produits du catalogue (une seule devise par offre) */
+  @Column({ type: 'varchar', length: 10, default: 'USD' })
+  currency: string;
 
   @Column({ type: 'varchar', length: 12, default: RequisitionOfferStatus.PROPOSED })
   status: RequisitionOfferStatus;

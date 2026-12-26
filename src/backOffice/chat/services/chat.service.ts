@@ -17,6 +17,7 @@ import { ChatMessageEntity } from '../entities/chat-message.entity';
 import { ChatAttachmentEntity } from '../entities/chat-attachment.entity';
 import { ChatReactionEntity } from '../entities/chat-reaction.entity';
 import { ChatSuspensionEntity } from '../entities/chat-report.entity';
+import { ChatAccessService } from './chat-access.service';
 import {
   AttachmentType,
   ConversationType,
@@ -128,6 +129,7 @@ export class ChatService {
     private readonly employeeRepo: Repository<EmployeeEntity>,
     @InjectRepository(ChatSuspensionEntity)
     private readonly suspensionRepo: Repository<ChatSuspensionEntity>,
+    private readonly access: ChatAccessService,
     private readonly realtime: ChatRealtimeService,
     private readonly filesService: FilesService,
     private readonly notificationsService: NotificationsService,
@@ -180,7 +182,20 @@ export class ChatService {
       .andWhere('u.deleted = :deleted', { deleted: false })
       .andWhere('e.status NOT IN (:...excluded)', { excluded: ['TERMINATED', 'RETIRED'] });
 
-    if (this.restrictToCompany && actor.activeCompanyId) {
+    // 🔐 Seulement les personnes pour qui un accès au chat a été donné
+    const scope = await this.access.contactScope(actor);
+    if (!scope.all) {
+      if (!scope.userIds.length && !scope.departmentIds.length && !scope.companyIds.length) {
+        return { data: [], meta: { total: 0, page, limit, totalPages: 0, onlineCount: 0 } };
+      }
+      qb.andWhere(
+        new Brackets((w) => {
+          if (scope.userIds.length) w.orWhere('e.userId IN (:...scU)', { scU: scope.userIds });
+          if (scope.departmentIds.length) w.orWhere('e.departmentId IN (:...scD)', { scD: scope.departmentIds });
+          if (scope.companyIds.length) w.orWhere('e.companyId IN (:...scC)', { scC: scope.companyIds });
+        }),
+      );
+    } else if (this.restrictToCompany && actor.activeCompanyId) {
       qb.andWhere('e.companyId = :cid', { cid: actor.activeCompanyId });
     }
     if (query.companyId) qb.andWhere('e.companyId = :qcid', { qcid: query.companyId });
@@ -303,6 +318,8 @@ export class ChatService {
     let created = false;
 
     if (!conv) {
+      // 🔐 Une nouvelle discussion demande un accès donné (une ancienne s'ouvre en lecture seule)
+      await this.access.assertCanChatWith(actor, [targetUserId]);
       try {
         conv = await this.dataSource.transaction(async (em) => {
           const c = await em.save(
@@ -355,6 +372,7 @@ export class ChatService {
     const memberIds = [...new Set(dto.memberIds.filter((id) => id !== actor.id))];
     if (!memberIds.length) throw new BadRequestException('Ajoutez au moins un membre');
     await this.assertChatUsers(memberIds);
+    await this.access.assertCanChatWith(actor, memberIds);
 
     const avatarUrl = avatar ? await this.uploadGroupAvatar(avatar) : null;
 
@@ -463,6 +481,7 @@ export class ChatService {
     const ids = [...new Set(dto.memberIds)].filter((id) => id !== actor.id);
     if (!ids.length) throw new BadRequestException('Aucun membre à ajouter');
     const users = await this.assertChatUsers(ids);
+    await this.access.assertCanChatWith(actor, ids);
 
     const existing = await this.partRepo.find({
       where: { conversationId, userId: In(ids) },
@@ -1006,6 +1025,14 @@ export class ChatService {
       throw new ForbiddenException('Seuls les administrateurs peuvent écrire dans ce groupe');
     }
 
+    // 🔐 Discussion directe : l'accès doit toujours être valide (sinon lecture seule)
+    try {
+      await this.assertDirectWritable(actor, conversation);
+    } catch (e) {
+      await this.cleanupTemp(files);
+      throw e;
+    }
+
     // Idempotence (retry réseau)
     if (dto.clientMessageId) {
       const dup = await this.msgRepo.findOne({
@@ -1422,6 +1449,7 @@ export class ChatService {
       ) {
         throw new ForbiddenException(`Envoi non autorisé dans « ${conversation.name ?? cid} »`);
       }
+      await this.assertDirectWritable(actor, conversation);
 
       const saved = await this.dataSource.transaction(async (em) => {
         const msg = await em.save(
@@ -1689,6 +1717,16 @@ export class ChatService {
       timeStyle: 'short',
     }).format(s.endsAt);
     throw new ForbiddenException(`Vous êtes suspendu du chat jusqu'au ${until}. Vous pouvez lire, mais pas écrire.`);
+  }
+
+  /** 🔐 Discussion directe sans accès valide : lecture seule */
+  async assertDirectWritable(actor: ChatActor, conversation: ChatConversationEntity) {
+    if (conversation.type !== ConversationType.DIRECT || !conversation.directKey) return;
+    const other = conversation.directKey.split(':').find((id) => id !== actor.id);
+    if (!other) return;
+    if (!(await this.access.canChat(actor.id, other, actor.role))) {
+      throw new ForbiddenException("Vous n'avez plus accès au chat avec cette personne : la discussion est en lecture seule.");
+    }
   }
 
   private async isMessageReported(messageId: string): Promise<boolean> {

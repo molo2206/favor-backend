@@ -16,6 +16,9 @@ import { ChatReactionEntity } from './entities/chat-reaction.entity';
 import { ChatReportEntity, ChatSuspensionEntity } from './entities/chat-report.entity';
 import { ChatModerationController } from './chat-moderation.controller';
 import { ChatModerationService } from './services/chat-moderation.service';
+import { ChatAccessRuleEntity } from './entities/chat-access-rule.entity';
+import { ChatAccessController } from './chat-access.controller';
+import { ChatAccessService } from './services/chat-access.service';
 import { ChatController } from './chat.controller';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './services/chat.service';
@@ -33,12 +36,13 @@ import { ChatRealtimeService } from './services/chat-realtime.service';
       ChatReactionEntity,
       ChatReportEntity,
       ChatSuspensionEntity,
+      ChatAccessRuleEntity,
       UserEntity,
       EmployeeEntity,
       DeviceToken,
     ]),
   ],
-  controllers: [ChatModerationController, ChatController],
+  controllers: [ChatAccessController, ChatModerationController, ChatController],
   providers: [
     // Même convention que les autres modules du projet
     FilesService,
@@ -47,6 +51,7 @@ import { ChatRealtimeService } from './services/chat-realtime.service';
     ChatService,
     ChatGateway,
     ChatModerationService,
+    ChatAccessService,
   ],
   exports: [ChatService, ChatRealtimeService],
 })

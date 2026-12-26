@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, forwardRef } from '@nestjs/common';
 import { In } from 'typeorm';
 import { UserEntity } from 'src/users/entities/user.entity';
 import { FilesService } from 'src/files/files.service';
@@ -16,15 +16,23 @@ import {
   UpdateRequisitionDto, UpdateRequisitionItemDto,
 } from '../dto/requisitions.dto';
 import { AvailableRequisitionsQueryDto, ResendRequisitionDto, AddItemSupplierDto, UpdateItemSupplierDto } from '../dto/requisitions.dto';
+import { CreateRequisitionOrderDto, SupplierCompaniesQueryDto, SupplierProductsQueryDto } from '../dto/requisitions.dto';
+import { Product } from 'src/products/entities/product.entity';
+import { ProductVariation } from 'src/AttributGlobal/entities/product_variations.entity';
+import { ListingType } from 'src/products/enum/listing-type.enum';
+import { CompanyType } from 'src/company/enum/type.company.enum';
+import { CompanyActivity } from 'src/company/enum/activity.company.enum';
+import { PaymentMethod } from 'src/operation/enum/payment-method.enum';
+import { OrderService } from 'src/order/order.service';
+import { OrderStatus } from 'src/order/enum/order.status.enum';
 import { ClientRequisitionItemSupplier } from '../entities/requisition-item-supplier.entity';
-import { RequisitionSupplier } from '../entities/requisition-supplier.entity';
 import { RequisitionsCommonService, r2, reqPage, reqReference } from './requisitions-common.service';
 import { RequisitionSuppliersService } from './requisition-suppliers.service';
 
 const MAX_PHOTOS_PER_ITEM = 5;
 
 const STATUS_LABEL: Record<string, string> = {
-  NEW: 'Nouvelle', IN_PROGRESS: 'En recherche', OFFER_SENT: 'Offre envoyée', ACCEPTED: 'Offre acceptée',
+  NEW: 'Nouvelle', IN_PROGRESS: 'En recherche', OFFER_SENT: 'Offre envoyée', ACCEPTED: 'Offre acceptée', ORDERED: 'Commande créée',
   PAID: 'Payée', DELIVERED: 'Livrée', NOT_FOUND: 'Produits introuvables', CANCELLED: 'Annulée',
 };
 
@@ -40,6 +48,8 @@ export class RequisitionsService {
     private readonly common: RequisitionsCommonService,
     private readonly files: FilesService,
     private readonly suppliers: RequisitionSuppliersService,
+    @Inject(forwardRef(() => OrderService))
+    private readonly orders: OrderService,
   ) {}
 
   private get m() {
@@ -100,7 +110,7 @@ export class RequisitionsService {
       // Le client (et le service commercial) ne voient pas les fournisseurs : ton carnet reste à toi
       offers: offers.map((o) => ({
         ...o,
-        lines: forClient ? (o.lines || []).map(({ supplierId, supplierName, note, ...l }) => l) : o.lines,
+        lines: forClient ? (o.lines || []).map(({ supplierId, supplierName, supplierCompanyId, variationId, note, ...l }) => l) : o.lines,
         expired: o.status === RequisitionOfferStatus.PROPOSED && !!o.validUntil && String(o.validUntil).slice(0, 10) < today,
       })),
       payments: forClient
@@ -329,11 +339,11 @@ export class RequisitionsService {
         .execute();
       await m.update(ClientRequisition, { id: r.id }, { status: RequisitionStatus.ACCEPTED, acceptedOfferId: offer.id, amountDue: offer.total });
     });
-    await this.common.event(r.id, 'OFFER_ACCEPTED', `Offre ${offer.reference} acceptée (${r2(offer.total)} USD)${asClient ? '' : ' pour le client'}.`, actor.id);
+    await this.common.event(r.id, 'OFFER_ACCEPTED', `Offre ${offer.reference} acceptée (${r2(offer.total)} ${offer.currency || 'USD'})${asClient ? '' : ' pour le client'}.`, actor.id);
     const fresh = await this.common.load(r.id);
-    if (asClient) void this.common.notifyCompany(fresh, 'Offre acceptée par le client', `${r.reference} : offre ${offer.reference} acceptée (${r2(offer.total)} USD).`, 'offer_accepted');
-    if (!asClient) void this.common.notifyClient(fresh, 'Offre acceptée', `L'offre ${offer.reference} (${r2(offer.total)} USD) a été acceptée. Vous pouvez payer.`, 'offer_accepted');
-    return { message: `Offre acceptée. Montant à payer : ${r2(offer.total)} USD.`, data: await this.detailData(fresh, asClient, asClient ? undefined : companyId) };
+    if (asClient) void this.common.notifyCompany(fresh, 'Offre acceptée par le client', `${r.reference} : offre ${offer.reference} acceptée (${r2(offer.total)} ${offer.currency || 'USD'}).`, 'offer_accepted');
+    if (!asClient) void this.common.notifyClient(fresh, 'Offre acceptée', `L'offre ${offer.reference} (${r2(offer.total)} ${offer.currency || 'USD'}) a été acceptée. Votre commande va être créée.`, 'offer_accepted');
+    return { message: `Offre acceptée (${r2(offer.total)} ${offer.currency || 'USD'}). Le service commercial va créer votre commande.`, data: await this.detailData(fresh, asClient, asClient ? undefined : companyId) };
   }
 
   async declineOffer(id: string, offerId: string, reason: string | undefined, user: UserEntity) {
@@ -477,7 +487,7 @@ export class RequisitionsService {
     return { message: 'Produit mis à jour.', data: saved };
   }
 
-  /** Envoyer une offre au client (prix par ligne, frais) — tout en USD */
+  /** Envoyer une offre au client : chaque ligne = un article avec son fournisseur retenu, au PRIX DU CATALOGUE (dans sa devise) */
   async createOffer(id: string, dto: CreateOfferDto, staff: UserEntity, companyId: string) {
     const r = await this.common.loadForCompany(id, companyId);
     if (![RequisitionStatus.NEW, RequisitionStatus.IN_PROGRESS, RequisitionStatus.OFFER_SENT].includes(r.status)) {
@@ -485,45 +495,61 @@ export class RequisitionsService {
     }
     const items = await this.m.find(ClientRequisitionItem, { where: { requisitionId: r.id } });
     const byId = new Map(items.map((i) => [i.id, i]));
-    const sup = await this.suppliers.byIds(dto.lines.map((l) => l.supplierId as string));
-    const lines: RequisitionOfferLine[] = dto.lines.map((l, i) => {
-      const item = l.itemId ? byId.get(l.itemId) : undefined;
-      if (l.itemId && !item) throw new BadRequestException(`Ligne ${i + 1} : produit introuvable dans cette demande.`);
-      const name = l.name?.trim() || item?.name;
-      if (!name) throw new BadRequestException(`Ligne ${i + 1} : indiquez le nom du produit.`);
-      const supplier = l.supplierId ? sup.get(l.supplierId) : undefined;
-      if (l.supplierId && (!supplier || supplier.ownerCompanyId !== companyId)) throw new BadRequestException(`Ligne ${i + 1} : fournisseur introuvable dans le carnet de votre entreprise.`);
-      return {
-        itemId: item?.id ?? null, name, quantity: l.quantity, unitPrice: r2(l.unitPrice), total: r2(l.quantity * l.unitPrice),
-        supplierId: supplier?.id ?? null, supplierName: supplier?.name ?? (l.supplierName?.trim() || null), note: l.note?.trim() || null,
-      };
-    });
+    const links = await this.m.find(ClientRequisitionItemSupplier, { where: { requisitionId: r.id, isSelected: true } });
+    const companies = await this.companyLite(links.map((l) => l.supplierCompanyId as string));
+    const seen = new Set<string>();
+    const lines: RequisitionOfferLine[] = [];
+    let currency: string | null = null;
+    for (const [i, l] of dto.lines.entries()) {
+      const item = byId.get(l.itemId);
+      if (!item) throw new BadRequestException(`Ligne ${i + 1} : article introuvable dans cette demande.`);
+      if (seen.has(item.id)) throw new BadRequestException(`Ligne ${i + 1} : « ${item.name} » est déjà dans l'offre.`);
+      seen.add(item.id);
+      const link = links.find((x) => x.itemId === item.id);
+      if (!link || !link.supplierCompanyId) throw new BadRequestException(`« ${item.name} » : retenez d'abord une entreprise fournisseur.`);
+      if (!link.productId) throw new BadRequestException(`« ${item.name} » : choisissez le produit dans le catalogue du fournisseur.`);
+      const c = await this.assertSupplierProduct(link.supplierCompanyId, link.productId, link.variationId);
+      // Une offre (donc une commande) a une seule devise
+      if (currency && c.currency !== currency) {
+        throw new BadRequestException(`« ${item.name} » est en ${c.currency}, les autres lignes en ${currency} : une offre a une seule devise.`);
+      }
+      currency = c.currency;
+      lines.push({
+        itemId: item.id,
+        name: c.label,
+        quantity: l.quantity,
+        unitPrice: c.price,
+        total: r2(l.quantity * c.price),
+        supplierId: null,
+        supplierName: companies.get(link.supplierCompanyId)?.name ?? null,
+        supplierCompanyId: link.supplierCompanyId,
+        productId: link.productId,
+        variationId: link.variationId ?? null,
+        note: l.note?.trim() || null,
+      });
+    }
     const itemsTotal = r2(lines.reduce((s, l) => s + l.total, 0));
-    const deliveryFee = r2(dto.deliveryFee ?? 0);
-    const serviceFee = r2(dto.serviceFee ?? 0);
-    const total = r2(itemsTotal + deliveryFee + serviceFee);
+    const total = itemsTotal;
     if (total <= 0) throw new BadRequestException("Le total de l'offre doit être supérieur à 0.");
+    const cur = currency || 'USD';
     const offer = await this.m.save(
       ClientRequisitionOffer,
       this.m.create(ClientRequisitionOffer, {
         requisitionId: r.id,
         reference: reqReference('OFR'),
-        lines, itemsTotal, deliveryFee, serviceFee, total,
-        deliveryDays: dto.deliveryDays ?? null,
-        validUntil: dto.validUntil ? dto.validUntil.slice(0, 10) : null,
+        lines, itemsTotal, deliveryFee: 0, serviceFee: 0, total, currency: cur,
+        deliveryDays: null,
+        validUntil: null,
         note: dto.note?.trim() || null,
         status: RequisitionOfferStatus.PROPOSED,
         createdById: staff.id,
       }),
     );
-    // Produits mentionnés dans l'offre : trouvés
-    const found = lines.map((l) => l.itemId).filter(Boolean) as string[];
-    if (found.length) await this.m.update(ClientRequisitionItem, { id: In(found), status: RequisitionItemStatus.PENDING }, { status: RequisitionItemStatus.FOUND });
     if (!r.assignedToId) r.assignedToId = staff.id;
     r.status = RequisitionStatus.OFFER_SENT;
     await this.m.save(ClientRequisition, r);
-    await this.common.event(r.id, 'OFFER_SENT', `Offre ${offer.reference} envoyée : ${total} USD${dto.deliveryDays != null ? `, livraison en ${dto.deliveryDays} jour(s)` : ''}.`, staff.id);
-    void this.common.notifyClient(r, 'Nouvelle offre pour votre demande', `Offre ${offer.reference} : ${total} USD. Consultez-la et acceptez-la pour payer.`, 'offer_sent', { offerId: offer.id });
+    await this.common.event(r.id, 'OFFER_SENT', `Offre ${offer.reference} envoyée : ${total} ${cur}.`, staff.id);
+    void this.common.notifyClient(r, 'Nouvelle offre pour votre demande', `Offre ${offer.reference} : ${total} ${cur}. Consultez-la et acceptez-la : votre commande sera ensuite créée.`, 'offer_sent', { offerId: offer.id });
     return { message: 'Offre envoyée au client.', data: offer };
   }
 
@@ -632,161 +658,247 @@ export class RequisitionsService {
    * Fournisseurs trouvés d'une réquisition. `companyId` absent → tous (vue Help, avec l'entreprise qui les a trouvés) ;
    * `companyId` donné → seulement ceux de cette entreprise.
    */
-  private async itemSuppliersOf(requisitionId: string, companyId?: string) {
-    const qb = this.m.createQueryBuilder(ClientRequisitionItemSupplier, 'l').where('l.requisitionId = :r', { r: requisitionId });
-    if (companyId) qb.andWhere('l.companyId = :c', { c: companyId });
-    const rows = await qb.orderBy('l.isSelected', 'DESC').addOrderBy('l.createdAt', 'ASC').getMany();
-    if (!rows.length) return [];
-    const sup = await this.m.createQueryBuilder(RequisitionSupplier, 's').where('s.id IN (:...ids)', { ids: [...new Set(rows.map((x) => x.supplierId))] }).getMany();
-    const byId = new Map(sup.map((x) => [x.id, x]));
-    const companies = companyId
-      ? new Map<string, string>()
-      : new Map<string, string>(
-          (
-            await (async () => {
-              const ids = [...new Set(rows.map((x) => x.companyId).filter(Boolean))] as string[];
-              return ids.length ? this.common.dataSource.query(`SELECT id, companyName FROM company WHERE id IN (?)`, [ids]) : [];
-            })()
-          ).map((c: any) => [String(c.id), c.companyName]),
-        );
-    return rows.map((x) => {
-      const sp = byId.get(x.supplierId);
-      return {
-        ...x,
-        /** null = trouvé par l'équipe Favor Help */
-        foundByCompany: x.companyId ? { id: x.companyId, name: companies.get(x.companyId) ?? null } : null,
-        supplier: sp ? { id: sp.id, name: sp.name, contactName: sp.contactName, phone: sp.phone, whatsapp: sp.whatsapp, city: sp.city, country: sp.country, rating: sp.rating } : null,
-      };
-    });
+  // ============================================================
+  // 🏢 FOURNISSEURS = ENTREPRISES (table company) · 📦 PRODUITS DU CATALOGUE
+  // ============================================================
+
+  /** Prix actuel du catalogue : la variation (prix de détail) si elle est choisie, sinon le produit */
+  private async catalogOf(productId: string, variationId?: string | null) {
+    const p = await this.m.findOne(Product, { where: { id: productId }, relations: ['company', 'images'] });
+    if (!p) throw new NotFoundException('Produit introuvable dans le catalogue.');
+    let v: ProductVariation | null = null;
+    if (variationId) {
+      v = await this.m.findOne(ProductVariation, { where: { id: variationId, productId } });
+      if (!v || !v.isActive) throw new BadRequestException('Variation introuvable ou désactivée pour ce produit.');
+    }
+    const price = r2(v ? Number(v.retailPrice) : Number(p.price));
+    return {
+      product: p,
+      variation: v,
+      price,
+      currency: (p.currency || 'USD').toUpperCase(),
+      companyId: (p as any).company?.id ?? null,
+      label: v?.name ? `${p.name} — ${v.name}` : p.name,
+      image: p.image || p.images?.[0]?.url || null,
+    };
   }
 
-  /**
-   * Accès au produit d'une réquisition OUVERTE.
-   * scope.companyId absent → équipe Help (toutes les réquisitions) ;
-   * présent → service commercial : seulement une réquisition disponibilisée à CETTE entreprise.
-   */
-  private async openItem(id: string, itemId: string, scope: { companyId: string | null }) {
-    const r = await this.common.load(id);
-    if (scope.companyId && !(r.availableToCommercial && r.releasedToCommercialCompanyId === scope.companyId)) {
-      throw new NotFoundException("Réquisition introuvable ou non disponibilisée à votre entreprise.");
+  /** Le produit doit appartenir à l'entreprise fournisseur, être un produit (pas une annonce) et avoir un prix (toutes devises) */
+  private async assertSupplierProduct(supplierCompanyId: string, productId: string, variationId?: string | null) {
+    const c = await this.catalogOf(productId, variationId);
+    if (c.companyId !== supplierCompanyId) throw new BadRequestException("Ce produit n'est pas dans le catalogue de cette entreprise.");
+    if ((c.product as any).listingType && String((c.product as any).listingType) !== ListingType.PRODUCT) {
+      throw new BadRequestException('Une annonce ne peut pas être utilisée : choisissez un produit du catalogue.');
     }
-    if (r.commercialClosedAt) throw new BadRequestException('Traitement terminé : cette réquisition est en lecture seule.');
-    if (!REQ_OPEN.includes(r.status)) throw new BadRequestException('Cette réquisition est close : ses fournisseurs ne peuvent plus être modifiés.');
+    if (!(c.price > 0)) throw new BadRequestException("Ce produit n'a pas de prix dans le catalogue.");
+    return c;
+  }
+
+  private async companyLite(ids: string[]) {
+    const list = [...new Set(ids.filter(Boolean))];
+    if (!list.length) return new Map<string, any>();
+    const rows = await this.common.dataSource.query(
+      `SELECT id, companyName, phone, logo, typeCompany FROM company WHERE id IN (${list.map(() => '?').join(',')})`,
+      list,
+    );
+    return new Map<string, any>(rows.map((c: any) => [String(c.id), { id: c.id, name: c.companyName, phone: c.phone, logo: c.logo, type: c.typeCompany }]));
+  }
+
+  private async itemSuppliersOf(requisitionId: string, _companyId?: string) {
+    const rows = await this.m
+      .createQueryBuilder(ClientRequisitionItemSupplier, 'l')
+      .where('l.requisitionId = :r', { r: requisitionId })
+      .orderBy('l.isSelected', 'DESC')
+      .addOrderBy('l.createdAt', 'ASC')
+      .getMany();
+    if (!rows.length) return [];
+    const companies = await this.companyLite(rows.map((x) => x.supplierCompanyId as string));
+    const out: any[] = [];
+    for (const x of rows) {
+      let product: any = null;
+      if (x.productId) {
+        try {
+          const c = await this.catalogOf(x.productId, x.variationId);
+          product = { id: c.product.id, variationId: c.variation?.id ?? null, name: c.label, price: c.price, currency: c.currency, image: c.image };
+        } catch {
+          product = { id: x.productId, variationId: x.variationId ?? null, missing: true };
+        }
+      }
+      out.push({
+        ...x,
+        supplierCompany: x.supplierCompanyId ? companies.get(x.supplierCompanyId) ?? { id: x.supplierCompanyId } : null,
+        product,
+        /** La ligne est complète : entreprise + produit du catalogue */
+        complete: !!(x.supplierCompanyId && x.productId && product && !product.missing),
+      });
+    }
+    return out;
+  }
+
+  /** Produit d'une réquisition ouverte, vue par le service commercial de Favor Group */
+  private async openItem(id: string, itemId: string, scope: { companyId: string | null }) {
+    if (!scope.companyId) throw new BadRequestException('Aucune entreprise active.');
+    const r = await this.common.loadForCompany(id, scope.companyId);
+    if (![RequisitionStatus.NEW, RequisitionStatus.IN_PROGRESS, RequisitionStatus.OFFER_SENT].includes(r.status)) {
+      throw new BadRequestException('Les fournisseurs ne se modifient plus après l\'acceptation de l\'offre.');
+    }
     const item = await this.m.findOne(ClientRequisitionItem, { where: { id: itemId, requisitionId: r.id } });
     if (!item) throw new NotFoundException('Produit introuvable dans cette réquisition.');
     return { r, item };
   }
 
-  /** Un seul fournisseur retenu par produit et par équipe / entreprise */
-  private async unselectOthers(itemId: string, companyId: string | null) {
-    const qb = this.m.createQueryBuilder().update(ClientRequisitionItemSupplier).set({ isSelected: false }).where('itemId = :i', { i: itemId });
-    if (companyId) qb.andWhere('companyId = :c', { c: companyId });
-    else qb.andWhere('companyId IS NULL');
-    await qb.execute();
+  /** Un seul fournisseur retenu par produit */
+  private async unselectOthers(itemId: string) {
+    await this.m.createQueryBuilder().update(ClientRequisitionItemSupplier).set({ isSelected: false }).where('itemId = :i', { i: itemId }).execute();
   }
 
   async addItemSupplier(id: string, itemId: string, dto: AddItemSupplierDto, staff: UserEntity, scope: { companyId: string | null } = { companyId: null }) {
     const { r, item } = await this.openItem(id, itemId, scope);
-    // Le fournisseur doit venir du carnet de celui qui l'ajoute (Help ou l'entreprise)
-    const supplier = await this.suppliers.find(dto.supplierId, scope.companyId);
-    if (!supplier.isActive) throw new BadRequestException('Ce fournisseur est désactivé dans le carnet.');
-    const exists = await this.m.findOne(ClientRequisitionItemSupplier, { where: { itemId: item.id, supplierId: supplier.id } });
-    if (exists) throw new BadRequestException('Ce fournisseur est déjà enregistré pour ce produit : modifiez-le.');
-    if (dto.isSelected) await this.unselectOthers(item.id, scope.companyId);
+    const company = (await this.companyLite([dto.supplierCompanyId])).get(dto.supplierCompanyId);
+    if (!company) throw new NotFoundException('Entreprise fournisseur introuvable.');
+    let c: any = null;
+    if (dto.productId) c = await this.assertSupplierProduct(dto.supplierCompanyId, dto.productId, dto.variationId);
+    else if (dto.variationId) throw new BadRequestException('Choisissez d\'abord le produit.');
+
+    const dupQb = this.m
+      .createQueryBuilder(ClientRequisitionItemSupplier, 'l')
+      .where('l.itemId = :i AND l.supplierCompanyId = :c', { i: item.id, c: dto.supplierCompanyId });
+    if (dto.productId) dupQb.andWhere('l.productId = :p', { p: dto.productId });
+    else dupQb.andWhere('l.productId IS NULL');
+    if (await dupQb.getOne()) throw new BadRequestException('Cette entreprise (et ce produit) est déjà enregistrée pour cet article : modifiez la ligne.');
+
+    if (dto.isSelected) await this.unselectOthers(item.id);
     const saved = await this.m.save(
       ClientRequisitionItemSupplier,
       this.m.create(ClientRequisitionItemSupplier, {
-        requisitionId: r.id, itemId: item.id, supplierId: supplier.id, companyId: scope.companyId,
-        unitCost: dto.unitCost ?? null, availableQuantity: dto.availableQuantity ?? null, deliveryDays: dto.deliveryDays ?? supplier.usualDeliveryDays ?? null,
+        requisitionId: r.id, itemId: item.id, supplierId: null, supplierCompanyId: dto.supplierCompanyId,
+        productId: dto.productId ?? null, variationId: dto.variationId ?? null, companyId: scope.companyId,
+        unitCost: c ? c.price : null, availableQuantity: dto.availableQuantity ?? null, deliveryDays: dto.deliveryDays ?? null,
         note: dto.note?.trim() || null, isSelected: !!dto.isSelected, createdById: staff.id,
       }),
     );
     if (item.status === RequisitionItemStatus.PENDING) await this.m.update(ClientRequisitionItem, { id: item.id }, { status: RequisitionItemStatus.FOUND });
-    if (r.status === RequisitionStatus.NEW) {
-      await this.m.update(ClientRequisition, { id: r.id }, { status: RequisitionStatus.IN_PROGRESS, ...(scope.companyId ? {} : { assignedToId: r.assignedToId ?? staff.id }) });
-    }
-    const who = scope.companyId ? ' (service commercial partenaire)' : '';
-    await this.common.event(r.id, 'SUPPLIER_FOUND', `« ${item.name} » : fournisseur trouvé${who}, ${supplier.name}${dto.unitCost != null ? ` (${r2(dto.unitCost)} USD/u)` : ''}.`, staff.id, false, { itemId: item.id, supplierId: supplier.id, companyId: scope.companyId });
-    return { message: 'Fournisseur enregistré pour ce produit.', data: { ...saved, supplier: { id: supplier.id, name: supplier.name } } };
+    if (r.status === RequisitionStatus.NEW) await this.m.update(ClientRequisition, { id: r.id }, { status: RequisitionStatus.IN_PROGRESS, assignedToId: r.assignedToId ?? staff.id });
+    await this.common.event(
+      r.id, 'SUPPLIER_FOUND',
+      `« ${item.name} » : fournisseur ${company.name ?? ''}${c ? `, produit « ${c.label} » (${c.price} ${c.currency}/u)` : ' (produit à choisir dans son catalogue)'}.`,
+      staff.id, false, { itemId: item.id, supplierCompanyId: dto.supplierCompanyId, productId: dto.productId ?? null },
+    );
+    return { message: c ? 'Fournisseur et produit enregistrés pour cet article.' : 'Fournisseur enregistré. Choisissez son produit dans son catalogue.', data: { ...saved, supplierCompany: company } };
   }
 
-  /** Lien modifiable : l'équipe Help modifie tous les liens ; une entreprise seulement les siens */
-  private async ownLink(itemId: string, linkId: string, scope: { companyId: string | null }) {
+  private async ownLink(itemId: string, linkId: string, _scope?: { companyId: string | null }) {
     const link = await this.m.findOne(ClientRequisitionItemSupplier, { where: { id: linkId, itemId } });
-    if (!link || (scope.companyId && link.companyId !== scope.companyId)) throw new NotFoundException('Fournisseur introuvable pour ce produit.');
+    if (!link) throw new NotFoundException('Fournisseur introuvable pour cet article.');
     return link;
   }
 
   async updateItemSupplier(id: string, itemId: string, linkId: string, dto: UpdateItemSupplierDto, staff: UserEntity, scope: { companyId: string | null } = { companyId: null }) {
     const { r, item } = await this.openItem(id, itemId, scope);
-    const link = await this.ownLink(item.id, linkId, scope);
-    if (dto.unitCost !== undefined) link.unitCost = dto.unitCost;
+    const link = await this.ownLink(item.id, linkId);
+    if (dto.productId !== undefined || dto.variationId !== undefined) {
+      if (!link.supplierCompanyId) throw new BadRequestException("Cette ancienne ligne n'a pas d'entreprise fournisseur : ajoutez une nouvelle ligne.");
+      const productId = dto.productId ?? link.productId;
+      if (!productId) throw new BadRequestException('Choisissez le produit.');
+      const variationId = dto.productId && dto.productId !== link.productId ? dto.variationId ?? null : dto.variationId ?? link.variationId ?? null;
+      const c = await this.assertSupplierProduct(link.supplierCompanyId, productId, variationId);
+      link.productId = productId;
+      link.variationId = variationId;
+      link.unitCost = c.price;
+    }
     if (dto.availableQuantity !== undefined) link.availableQuantity = dto.availableQuantity;
     if (dto.deliveryDays !== undefined) link.deliveryDays = dto.deliveryDays;
     if (dto.note !== undefined) link.note = dto.note?.trim() || null;
     if (dto.isSelected !== undefined) {
-      if (dto.isSelected) await this.unselectOthers(item.id, link.companyId ?? null);
+      if (dto.isSelected) await this.unselectOthers(item.id);
       link.isSelected = dto.isSelected;
     }
     const saved = await this.m.save(ClientRequisitionItemSupplier, link);
-    if (dto.isSelected) await this.common.event(r.id, 'SUPPLIER_SELECTED', `« ${item.name} » : fournisseur retenu${link.companyId ? ' (service commercial partenaire)' : ''}.`, staff.id, false, { itemId: item.id, supplierId: link.supplierId, companyId: link.companyId });
-    return { message: 'Fournisseur du produit modifié.', data: saved };
+    if (dto.isSelected) await this.common.event(r.id, 'SUPPLIER_SELECTED', `« ${item.name} » : fournisseur retenu.`, staff.id, false, { itemId: item.id, supplierCompanyId: link.supplierCompanyId });
+    return { message: 'Fournisseur de l\'article modifié.', data: saved };
   }
 
   async removeItemSupplier(id: string, itemId: string, linkId: string, staff: UserEntity, scope: { companyId: string | null } = { companyId: null }) {
     const { r, item } = await this.openItem(id, itemId, scope);
-    const link = await this.ownLink(item.id, linkId, scope);
+    const link = await this.ownLink(item.id, linkId);
     await this.m.delete(ClientRequisitionItemSupplier, { id: link.id });
-    await this.common.event(r.id, 'SUPPLIER_REMOVED', `« ${item.name} » : fournisseur retiré.`, staff.id, false, { itemId: item.id, supplierId: link.supplierId, companyId: link.companyId });
-    return { message: 'Fournisseur retiré de ce produit.', data: { id: linkId } };
+    await this.common.event(r.id, 'SUPPLIER_REMOVED', `« ${item.name} » : fournisseur retiré.`, staff.id, false, { itemId: item.id, supplierCompanyId: link.supplierCompanyId });
+    return { message: 'Fournisseur retiré de cet article.', data: { id: linkId } };
   }
 
-  // ============================================================
-  // 📤 DISPONIBILISATION AU SERVICE COMMERCIAL (comme les LTA au service client)
-  // ============================================================
-  /** Disponibiliser (companyId obligatoire) ou retirer une réquisition du service commercial d'une entreprise */
-  async releaseToCommercial(id: string, staff: UserEntity, release: boolean, companyId?: string) {
-    const r = await this.common.load(id);
-    if (r.commercialClosedAt) throw new BadRequestException("Le service commercial a terminé le traitement : la mise à disposition ne peut plus changer.");
-    if (release) {
-      if (!companyId) throw new BadRequestException("Précisez l'entreprise (companyId) à laquelle disponibiliser la réquisition.");
-      // Nouvelle entreprise : l'agent attribué par l'ancienne ne la suit plus
-      if (r.releasedToCommercialCompanyId && r.releasedToCommercialCompanyId !== companyId) r.assignedToId = null;
-      const c = await this.common.dataSource.query('SELECT id, companyName FROM company WHERE id = ? LIMIT 1', [companyId]);
-      if (!c[0]) throw new NotFoundException('Entreprise introuvable.');
-      r.availableToCommercial = true;
-      r.releasedToCommercialById = staff.id;
-      r.releasedToCommercialAt = new Date();
-      r.releasedToCommercialCompanyId = companyId;
-      await this.m.save(ClientRequisition, r);
-      await this.common.event(r.id, 'RELEASED', `Disponibilisée au service commercial de ${c[0].companyName ?? "l'entreprise"}.`, staff.id, false, { companyId });
-      void this.common.notifyCompany(r, 'Nouvelle réquisition à traiter', `La réquisition ${r.reference} est mise à disposition de votre entreprise.`, 'released');
-    } else {
-      r.availableToCommercial = false;
-      r.releasedToCommercialById = null;
-      r.releasedToCommercialAt = null;
-      r.releasedToCommercialCompanyId = null;
-      r.assignedToId = null;
-      await this.m.save(ClientRequisition, r);
-      await this.common.event(r.id, 'UNRELEASED', 'Retirée du service commercial.', staff.id, false);
+  // ---- Listes pour le commercial ----
+  async searchSupplierCompanies(q: SupplierCompaniesQueryDto, companyId: string) {
+    await this.common.assertGroupCompany(companyId);
+    const { page, limit, skip } = reqPage(q.page, q.limit, 100);
+    const params: any[] = [];
+    let where = "WHERE (c.typePlatform IS NULL OR c.typePlatform <> 'FavorGroup')";
+    if (q.search?.trim()) {
+      where += ' AND (c.companyName LIKE ? OR c.phone LIKE ?)';
+      params.push(`%${q.search.trim()}%`, `%${q.search.trim().replace(/[\s\-().]/g, '')}%`);
     }
+    const rows = await this.common.dataSource.query(
+      `SELECT c.id, c.companyName, c.phone, c.logo, c.typeCompany FROM company c ${where} ORDER BY c.companyName ASC LIMIT ? OFFSET ?`,
+      [...params, limit, skip],
+    );
+    const cnt = await this.common.dataSource.query(`SELECT COUNT(*) AS n FROM company c ${where}`, params);
     return {
-      message: release ? 'Réquisition disponibilisée au service commercial.' : 'Réquisition retirée du service commercial.',
-      data: { id: r.id, reference: r.reference, availableToCommercial: r.availableToCommercial, releasedToCommercialCompanyId: r.releasedToCommercialCompanyId },
+      data: rows.map((c: any) => ({ id: c.id, name: c.companyName, phone: c.phone, logo: c.logo, type: c.typeCompany })),
+      total: Number(cnt[0]?.n || 0),
+      page,
+      limit,
     };
+  }
+
+  async supplierCatalog(supplierCompanyId: string, q: SupplierProductsQueryDto, companyId: string) {
+    await this.common.assertGroupCompany(companyId);
+    const { page, limit, skip } = reqPage(q.page, q.limit, 100);
+    const qb = this.m
+      .createQueryBuilder(Product, 'p')
+      .leftJoinAndSelect('p.images', 'img')
+      .where('p.companyId = :c', { c: supplierCompanyId })
+      .andWhere('(p.listingType IS NULL OR p.listingType = :lt)', { lt: ListingType.PRODUCT });
+    if (q.search?.trim()) qb.andWhere('p.name LIKE :s', { s: `%${q.search.trim()}%` });
+    const [rows, total] = await qb.orderBy('p.name', 'ASC').skip(skip).take(limit).getManyAndCount();
+    const vars = rows.length ? await this.m.find(ProductVariation, { where: { productId: In(rows.map((p) => p.id)), isActive: true } }) : [];
+    return {
+      data: rows.map((p) => ({
+        id: p.id,
+        name: p.name,
+        price: r2(p.price),
+        currency: (p.currency || 'USD').toUpperCase(),
+        status: (p as any).status ?? null,
+        image: p.image || p.images?.[0]?.url || null,
+        usable: Number(p.price) > 0,
+        variations: vars.filter((v) => v.productId === p.id).map((v) => ({ id: v.id, name: v.name ?? v.sku, price: r2(v.retailPrice), stock: v.stock })),
+      })),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  /** Adresses enregistrées du client (pour la commande) */
+  async clientAddresses(id: string, companyId: string) {
+    const r = await this.common.loadForCompany(id, companyId, false);
+    if (!r.clientUserId) return { data: [], message: "Ce client n'a pas de compte : il doit en créer un pour passer commande." };
+    const rows = await this.common.dataSource.query(
+      'SELECT id, firstName, lastName, address, phone, type, isDefault FROM address_user WHERE userId = ? ORDER BY isDefault DESC',
+      [r.clientUserId],
+    );
+    return { data: rows };
   }
 
   /** Réquisitions disponibilisées à une entreprise (seule la permission compte, pas la branche) */
   private availableQb(companyId: string) {
     return this.m
       .createQueryBuilder(ClientRequisition, 'r')
-      .where('r.availableToCommercial = 1')
-      .andWhere('r.releasedToCommercialCompanyId = :cid', { cid: companyId });
+      .where('1 = 1');
   }
 
   async availableForCommercial(q: AvailableRequisitionsQueryDto, user: UserEntity) {
     const companyId = (user as any).activeCompanyId;
     if (!companyId) throw new BadRequestException('Aucune entreprise active.');
+    await this.common.assertGroupCompany(companyId);
     const page = Math.max(1, Number(q.page) || 1);
     const limit = Math.min(200, Math.max(1, Number(q.limit) || 20));
     const qb = this.availableQb(companyId);
@@ -804,7 +916,7 @@ export class RequisitionsService {
         { sr },
       );
     }
-    const [rows, total] = await qb.orderBy('r.releasedToCommercialAt', 'DESC').skip((page - 1) * limit).take(limit).getManyAndCount();
+    const [rows, total] = await qb.orderBy('r.createdAt', 'DESC').skip((page - 1) * limit).take(limit).getManyAndCount();
     const ids = rows.map((r) => r.id);
     const counts: any[] = ids.length
       ? await this.common.dataSource.query(`SELECT requisitionId, COUNT(*) AS items FROM client_requisition_items WHERE requisitionId IN (?) GROUP BY requisitionId`, [ids])
@@ -812,8 +924,7 @@ export class RequisitionsService {
     const by = new Map(counts.map((c) => [String(c.requisitionId), Number(c.items)]));
     const data = rows.map((r) => ({ ...r, statusLabel: STATUS_LABEL[r.status], items: by.get(r.id) || 0, closed: !!r.commercialClosedAt }));
     const cnt: any[] = await this.common.dataSource.query(
-      `SELECT SUM(commercialClosedAt IS NULL) AS open, SUM(commercialClosedAt IS NOT NULL) AS closed FROM client_requisitions WHERE availableToCommercial = 1 AND releasedToCommercialCompanyId = ?`,
-      [companyId],
+      `SELECT SUM(commercialClosedAt IS NULL) AS open, SUM(commercialClosedAt IS NOT NULL) AS closed FROM client_requisitions`,
     );
     return { data, total, page, limit, counts: { open: Number(cnt[0]?.open || 0), closed: Number(cnt[0]?.closed || 0) } };
   }
@@ -826,7 +937,7 @@ export class RequisitionsService {
     // Vue de l'entreprise qui gère : tout (notes internes, offres, paiements, historique) avec SES fournisseurs trouvés
     const names = await this.common.userNames([r.commercialClosedById]);
     return {
-      message: 'Réquisition mise à disposition.',
+      message: 'Réquisition.',
       data: { ...(await this.detailData(r, false, cid)), closed: !!r.commercialClosedAt, closedBy: r.commercialClosedById ? names.get(r.commercialClosedById) ?? null : null },
     };
   }
@@ -834,8 +945,19 @@ export class RequisitionsService {
   /** ✅ Le service commercial valide la fin du traitement : la réquisition passe en lecture seule */
   async closeByCompany(id: string, dto: { note?: string }, staff: UserEntity, companyId: string) {
     const r = await this.common.loadForCompany(id, companyId);
-    if (![RequisitionStatus.DELIVERED, RequisitionStatus.NOT_FOUND, RequisitionStatus.CANCELLED].includes(r.status)) {
-      throw new BadRequestException('Terminez d\'abord la réquisition (livrée, introuvable ou annulée) avant de valider la fin du traitement.');
+    if (r.status === RequisitionStatus.ORDERED && r.linkedOrderId) {
+      // La commande doit être terminée : livrée (ou rejetée) par Help
+      const o = await this.common.dataSource.query('SELECT status FROM orders WHERE id = ? LIMIT 1', [r.linkedOrderId]);
+      const st = String(o[0]?.status ?? '');
+      if (st === OrderStatus.DELIVERED) {
+        r.status = RequisitionStatus.DELIVERED;
+        r.deliveredAt = r.deliveredAt ?? new Date();
+        r.closedAt = r.closedAt ?? new Date();
+      } else if (st !== OrderStatus.REJECTED) {
+        throw new BadRequestException('La commande n\'est pas encore livrée : attendez que Help la termine.');
+      }
+    } else if (![RequisitionStatus.DELIVERED, RequisitionStatus.NOT_FOUND, RequisitionStatus.CANCELLED].includes(r.status)) {
+      throw new BadRequestException('Terminez d\'abord la réquisition (commande livrée, introuvable ou annulée) avant de valider la fin du traitement.');
     }
     r.commercialClosedAt = new Date();
     r.commercialClosedById = staff.id;
@@ -843,6 +965,83 @@ export class RequisitionsService {
     await this.m.save(ClientRequisition, r);
     await this.common.event(r.id, 'COMMERCIAL_CLOSED', `Fin du traitement validée par le service commercial.${r.commercialCloseNote ? ` ${r.commercialCloseNote}` : ''}`, staff.id, false, { companyId });
     return { message: 'Fin du traitement validée. La réquisition est en lecture seule.', data: { id: r.id, commercialClosedAt: r.commercialClosedAt, commercialCloseNote: r.commercialCloseNote } };
+  }
+
+  // ============================================================
+  // 🛒 CRÉER LA COMMANDE (service commercial) — Help traite ensuite la commande
+  // ============================================================
+  async createOrderFromOffer(id: string, dto: CreateRequisitionOrderDto, staff: UserEntity, companyId: string, lang?: string) {
+    const r = await this.common.loadForCompany(id, companyId);
+    if (r.status !== RequisitionStatus.ACCEPTED || !r.acceptedOfferId) throw new BadRequestException("Le client doit d'abord accepter une offre.");
+    if (r.linkedOrderId) throw new BadRequestException('La commande de cette réquisition est déjà créée.');
+    if (!r.clientUserId) throw new BadRequestException("Ce client n'a pas de compte : il doit en créer un pour passer commande.");
+    const offer = await this.m.findOne(ClientRequisitionOffer, { where: { id: r.acceptedOfferId, requisitionId: r.id } });
+    if (!offer || offer.status !== RequisitionOfferStatus.ACCEPTED) throw new BadRequestException('Offre acceptée introuvable.');
+    const lines = (offer.lines || []).filter((l) => l.productId);
+    if (!lines.length || lines.length !== (offer.lines || []).length) {
+      throw new BadRequestException("Cette offre a des lignes sans produit du catalogue : refaites une offre aux prix du catalogue.");
+    }
+
+    // Adresse : une adresse enregistrée DU client
+    const addr = await this.common.dataSource.query('SELECT id FROM address_user WHERE id = ? AND userId = ? LIMIT 1', [dto.addressUserId, r.clientUserId]);
+    if (!addr[0]) throw new BadRequestException("Choisissez une adresse enregistrée du client.");
+
+    // Prix : relus dans le catalogue, ils doivent être ceux de l'offre (même devise)
+    const currency = String(offer.currency || 'USD').toUpperCase();
+    const changes: any[] = [];
+    const companyIds = new Set<string>();
+    const orderItems: { productId: string; quantity: number; price: number; variationId?: string }[] = [];
+    for (const l of lines) {
+      const c = await this.assertSupplierProduct(l.supplierCompanyId as string, l.productId as string, l.variationId ?? null);
+      if (r2(c.price) !== r2(l.unitPrice) || c.currency !== currency) {
+        changes.push({ name: l.name, offerPrice: r2(l.unitPrice), offerCurrency: currency, catalogPrice: r2(c.price), catalogCurrency: c.currency });
+      }
+      companyIds.add(l.supplierCompanyId as string);
+      orderItems.push({ productId: l.productId as string, quantity: l.quantity, price: c.price, ...(l.variationId ? { variationId: l.variationId } : {}) });
+    }
+    if (changes.length) {
+      throw new ConflictException({
+        message: 'Des prix ont changé dans le catalogue depuis l\'offre : refaites une offre aux nouveaux prix, que le client doit accepter.',
+        changes,
+      });
+    }
+
+    const client = await this.m.findOne(UserEntity, { where: { id: r.clientUserId } });
+    if (!client) throw new NotFoundException('Compte du client introuvable.');
+    const companies = await this.companyLite([...companyIds]);
+    const types = [...new Set([...companies.values()].map((c) => c.type))];
+    const type = types.length === 1 && types[0] && types[0] !== CompanyType.RESTAURANT ? (types[0] as CompanyType) : CompanyType.SHOP;
+    const totalAmount = r2(orderItems.reduce((s, it) => s + it.price * it.quantity, 0));
+
+    const orderDto: any = {
+      totalAmount,
+      currency,
+      addressUserId: dto.addressUserId,
+      type,
+      shopType: CompanyActivity.RETAILER,
+      paymentMethod: PaymentMethod.MANUAL, // le client paie la commande ensuite (traitée par Help)
+      whatsapp_number: dto.whatsappNumber || r.clientPhone || undefined,
+      orderItems,
+    };
+    const order = await this.orders.createOrder(orderDto, client, undefined, lang);
+
+    r.status = RequisitionStatus.ORDERED;
+    r.linkedOrderId = order.id;
+    await this.m.save(ClientRequisition, r);
+    await this.common.event(
+      r.id, 'ORDER_CREATED',
+      `Commande ${order.invoiceNumber} créée (${totalAmount} ${currency}, ${companyIds.size} fournisseur(s)).`,
+      staff.id, true, { orderId: order.id },
+    );
+    void this.common.notifyClient(r, 'Votre commande est créée', `Votre demande ${r.reference} est devenue la commande ${order.invoiceNumber} (${totalAmount} ${currency}).`, 'order_created', { orderId: order.id });
+    return {
+      message: 'Commande créée. Help la traite maintenant : paiement et livraison.',
+      data: { requisitionId: r.id, status: r.status, orderId: order.id, invoiceNumber: order.invoiceNumber, totalAmount, currency, suppliers: companyIds.size },
+    };
+  }
+
+  async assertGroup(companyId: string) {
+    return this.common.assertGroupCompany(companyId);
   }
 
   async companyAddItemPhotos(id: string, itemId: string, files: Express.Multer.File[], companyId: string) {

@@ -53,6 +53,8 @@ export class RequisitionsPaymentService {
   // CLIENT
   // ============================================================
   async pay(id: string, dto: PayRequisitionDto, user: UserEntity) {
+    // 🛒 Le paiement se fait maintenant sur la COMMANDE créée par le service commercial (traitée par Help)
+    throw new BadRequestException('Le paiement ne se fait plus sur la réquisition : vous paierez la commande créée à partir de votre offre.');
     await this.userPaymentMethods.applyTo(dto as any, user.id, 'fr', { allowed: ['MOBILE_MONEY', 'FPAY'] });
     const r = await this.requisitions.loadForPayment(id, user);
     const settled = await this.settleLateDeposits(r.id);
@@ -253,31 +255,8 @@ export class RequisitionsPaymentService {
   // ============================================================
   // BACK-OFFICE : paiement manuel (en entier)
   // ============================================================
-  async manual(id: string, dto: ManualRequisitionPaymentDto, staff: UserEntity, companyId: string) {
-    const r = await this.common.loadForCompany(id, companyId);
-    this.assertPayable(r);
-    const paidAt = dto.paidAt ? new Date(dto.paidAt) : new Date();
-    if (isNaN(paidAt.getTime())) throw new BadRequestException('Date de paiement invalide.');
-    const amount = r2(r.amountDue);
-    const payment = await this.m.save(
-      ClientRequisitionPayment,
-      this.m.create(ClientRequisitionPayment, {
-        reference: reqReference('PRQ'),
-        requisitionId: r.id,
-        offerId: r.acceptedOfferId,
-        userId: r.clientUserId ?? null,
-        amount,
-        transactionFee: 0,
-        totalAmount: amount,
-        currency: 'USD',
-        method: RequisitionPaymentMethod.MANUAL,
-        status: RequisitionPaymentStatus.PENDING,
-        provider: dto.method,
-        transactionReference: dto.reference?.trim() || null,
-        paidAt,
-        validatedById: staff.id,
-      }),
-    );
-    return this.succeed(payment, { transactionReference: dto.reference?.trim() || null }, staff.id);
+  async manual(_id: string, _dto: ManualRequisitionPaymentDto, _staff: UserEntity, _companyId: string): Promise<never> {
+    // 🛒 Le paiement se fait maintenant sur la commande (créée par le service commercial, traitée par Help)
+    throw new BadRequestException('Le paiement ne se fait plus sur la réquisition : créez la commande, Help la traite (paiement, livraison).');
   }
 }

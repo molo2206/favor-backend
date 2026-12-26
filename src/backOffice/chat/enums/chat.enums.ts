@@ -61,3 +61,14 @@ export enum ChatReportDecision {
   WARN = 'WARN', // avertissement à l'auteur
   SUSPEND = 'SUSPEND', // suspension du chat (lecture seule)
 }
+
+// ============================================================
+// 🔐 ACCÈS AU CHAT (qui peut discuter avec qui)
+// ============================================================
+
+/** Côté d'une règle d'accès : un employé, un service (département RH) ou toute une entreprise */
+export enum ChatAccessPartyType {
+  USER = 'USER',
+  DEPARTMENT = 'DEPARTMENT',
+  COMPANY = 'COMPANY',
+}

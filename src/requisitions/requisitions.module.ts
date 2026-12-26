@@ -1,9 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { NotificationsModule } from 'src/notification/notifications.module';
 import { FilesModule } from 'src/files/files.module';
 import { FpayModule } from 'src/fpay/fpay.module';
 import { PawapayModule } from 'src/pawapay/pawapay.module';
+import { OrderModule } from 'src/order/order.module';
 import { ClientRequisition } from './entities/requisition.entity';
 import { ClientRequisitionItem } from './entities/requisition-item.entity';
 import { ClientRequisitionOffer } from './entities/requisition-offer.entity';
@@ -16,7 +17,7 @@ import { RequisitionSuppliersService } from './services/requisition-suppliers.se
 import { RequisitionsCommonService } from './services/requisitions-common.service';
 import { RequisitionsService } from './services/requisitions.service';
 import { RequisitionsPaymentService } from './services/requisitions-payment.service';
-import { RequisitionsAdminController, RequisitionsCommercialController, RequisitionsController, CommercialRequisitionSuppliersController } from './requisitions.controller';
+import { RequisitionsCommercialController, RequisitionsController } from './requisitions.controller';
 
 /** 🛒 Réquisitions des clients : produits demandés en texte libre, offres, paiement en entier, livraison */
 @Module({
@@ -25,9 +26,10 @@ import { RequisitionsAdminController, RequisitionsCommercialController, Requisit
     FilesModule,
     FpayModule,
     PawapayModule,
+    forwardRef(() => OrderModule),
     TypeOrmModule.forFeature([ClientRequisition, ClientRequisitionItem, ClientRequisitionOffer, ClientRequisitionPayment, ClientRequisitionEvent, RequisitionSupplier, RequisitionSupplierReview, ClientRequisitionItemSupplier]),
   ],
-  controllers: [RequisitionsAdminController, CommercialRequisitionSuppliersController, RequisitionsCommercialController, RequisitionsController],
+  controllers: [RequisitionsCommercialController, RequisitionsController],
   providers: [RequisitionsCommonService, RequisitionSuppliersService, RequisitionsService, RequisitionsPaymentService],
 })
 export class RequisitionsModule {}
