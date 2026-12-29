@@ -200,3 +200,10 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Inscription (`users/signup`), changement d'e-mail (`users/me/email`), création et modification d'un compte par l'admin
   (tous rôles), invitations : une adresse jetable (yopmail, mailinator, guerrillamail et sa famille, temp-mail…) est refusée.
 - Liste élargie dans `security/disposable-email.util.ts` ; `DISPOSABLE_EMAIL_EXTRA_DOMAINS` pour en ajouter sans redéployer.
+
+## 17. Applications mobiles sans 2FA (29/12/2026 13:50)
+
+- La 2FA n'est demandée qu'aux plateformes `admin` et `group` : `.env` → `ADMIN_2FA_ROLES=` (vide), `ADMIN_2FA_PLATFORMS=group,admin`.
+- Les comptes ADMIN sur `x-platform: mobile` se connectent sans code. Pour qu'ils gardent leurs droits ADMIN sur mobile : `ADMIN_RIGHTS_REQUIRE_2FA_ROLES=` (vide).
+- Garde-fou dans le code : les routes du back-office (RH, paie, comptabilité, commercial, sécurité, audit…) et les routes sensibles exigent TOUJOURS un jeton passé par la 2FA pour un compte ADMIN / SUPER_ADMIN ou un membre d'entreprise, quel que soit `x-platform`.
+- `package.json` : ajout de `keyv` (dépendance de `@nestjs/cache-manager`, non installée avec `legacy-peer-deps`).

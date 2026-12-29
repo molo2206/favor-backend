@@ -71,9 +71,20 @@ export class AdminTwoFactorService {
    *    tout compte qui se connecte au back-office Group ou Help (x-platform = group / admin) doit la passer,
    *    quel que soit son rôle. ADMIN_2FA_ROLES peut ajouter des rôles protégés partout (ex. SUPER_ADMIN).
    */
+  /**
+   * 📱 Applications dispensées de la 2FA pour les comptes ADMIN / SUPER_ADMIN : ADMIN_2FA_EXEMPT_PLATFORMS="mobile".
+   *    Ne s'applique jamais à une application du back-office (ADMIN_2FA_PLATFORMS) ni aux routes du back-office.
+   */
+  isExemptPlatform(platform?: string | null): boolean {
+    const p = String(platform ?? '').trim().toLowerCase();
+    if (!p || this.platforms().includes(p)) return false;
+    return this.list('ADMIN_2FA_EXEMPT_PLATFORMS', '').includes(p);
+  }
+
   isProtected(user: { role?: any }, platform?: string | null): boolean {
     const p = String(platform ?? '').trim().toLowerCase();
     if (p && this.platforms().includes(p)) return true;
+    if (this.isExemptPlatform(p)) return false;
     return this.roles().includes(String(user?.role ?? '').toUpperCase());
   }
 

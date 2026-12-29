@@ -226,11 +226,13 @@ export class CurrentUserMiddleware implements NestMiddleware {
         //    Routes du back-office (RH, paie, finance, comptabilité, commercial, service client…) : un compte
         //    ADMIN / SUPER_ADMIN ou membre d'une entreprise doit avoir un jeton passé par la 2FA.
         //    Un simple client (aucune entreprise) garde ses routes (ses tickets, ses réclamations).
+        //    🛡️ Toujours ADMIN / SUPER_ADMIN ici (indépendant de ADMIN_RIGHTS_REQUIRE_2FA_ROLES) : même avec
+        //    x-platform: mobile, ces routes exigent la 2FA. Les applications mobiles gardent leurs autres routes.
         if (
           this.twoFactor.mode === 'required' &&
           (CurrentUserMiddleware.isBackOfficeRoute(reqPathMfa) || CurrentUserMiddleware.isSensitiveRoute(reqPathMfa, req.method)) &&
           !CurrentUserMiddleware.BO_CUSTOMER_ROUTES.some((r) => r.re.test(reqPathMfa) && r.methods.includes(String(req.method).toUpperCase())) &&
-          (this.twoFactor.roleNeedsMfa(role) || (await this.isCompanyMember(payload.id)))
+          (this.twoFactor.isProtectedRole(role) || (await this.isCompanyMember(payload.id)))
         ) {
           return res.status(401).json({
             statusCode: 401,
@@ -245,7 +247,11 @@ export class CurrentUserMiddleware implements NestMiddleware {
             message: 'Reconnectez-vous : cette application exige la double authentification.',
           });
         }
-        if (this.twoFactor.roleNeedsMfa(role)) role = 'CUSTOMER';
+        // 📱 Jeton de l'app mobile dispensée (ADMIN_2FA_EXEMPT_PLATFORMS) utilisé par cette même app : droits conservés
+        //    (les routes du back-office et sensibles restent refusées plus haut sans 2FA)
+        const mobileExempt =
+          this.twoFactor.isExemptPlatform((payload as any).plt) && this.twoFactor.isExemptPlatform(reqPlatform);
+        if (this.twoFactor.roleNeedsMfa(role) && !mobileExempt) role = 'CUSTOMER';
       }
       {
         const st = currentAudit();
