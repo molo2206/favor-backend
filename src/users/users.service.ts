@@ -456,6 +456,17 @@ export class UsersService {
     };
   }
 
+  /** 🛡️ 29/12/2026 : adresses e-mail jetables refusées pour TOUT compte (inscription, changement d'e-mail, création par l'admin) */
+  private assertNotDisposable(email: any, lang: string) {
+    if (email && isDisposableEmail(String(email))) {
+      throw new BadRequestException(
+        String(lang).startsWith('en')
+          ? 'Temporary e-mail addresses are not accepted. Please use a permanent e-mail address.'
+          : 'Les adresses e-mail temporaires ne sont pas acceptées. Utilisez une adresse e-mail permanente.',
+      );
+    }
+  }
+
   async signup(
     createUserDto: CreateUserDto & { platform?: string },
     lang: string = 'fr',
@@ -476,6 +487,8 @@ export class UsersService {
       platform,
       referralCode,
     } = createUserDto;
+
+    this.assertNotDisposable(email, lang);
 
     const hasEmail = email && email !== '';
     const hasPhone = phone && phone !== '';
@@ -2520,6 +2533,7 @@ export class UsersService {
     dto: UpdateEmailDto,
     lang: string = 'fr',
   ) {
+    this.assertNotDisposable((dto as any)?.email ?? (dto as any)?.newEmail, lang);
     const user = await this.usersRepository
       .createQueryBuilder('users')
       .addSelect('users.password')
@@ -5890,11 +5904,7 @@ export class UsersService {
         String(lang).startsWith('en') ? 'Only a super administrator can grant the administrator role.' : "Seul un super administrateur peut donner le rôle d'administrateur.",
       );
     }
-    if ((dto.role === UserRole.ADMIN || dto.role === UserRole.SUPER_ADMIN) && isDisposableEmail((dto as any).email)) {
-      throw new ForbiddenException(
-        String(lang).startsWith('en') ? 'Temporary e-mail addresses cannot be given an administrator role.' : "Une adresse e-mail temporaire ne peut pas recevoir un rôle d'administrateur.",
-      );
-    }
+    this.assertNotDisposable((dto as any).email, lang);
     const DEFAULT_USER_PASSWORD = 'FavorHelp@2025';
     if (!dto.email && !dto.phone) {
       throw new BadRequestException(
@@ -6109,11 +6119,7 @@ export class UsersService {
         String(lang).startsWith('en') ? 'Only a super administrator can grant the administrator role.' : "Seul un super administrateur peut donner le rôle d'administrateur.",
       );
     }
-    if ((dto.role === UserRole.ADMIN || dto.role === UserRole.SUPER_ADMIN) && isDisposableEmail((dto as any).email)) {
-      throw new ForbiddenException(
-        String(lang).startsWith('en') ? 'Temporary e-mail addresses cannot be given an administrator role.' : "Une adresse e-mail temporaire ne peut pas recevoir un rôle d'administrateur.",
-      );
-    }
+    this.assertNotDisposable((dto as any).email, lang);
 
     if (targetUser.id === currentUser.id && dto.isActive === false) {
       throw new BadRequestException(

@@ -195,3 +195,8 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Saisie libre : `POST entries` (brouillon, ou `validate: true`), `PATCH entries/:id` et `DELETE entries/:id` (brouillon),
   `POST entries/:id/validate`, `POST entries/:id/reverse { reason }` (contre-passation).
 - Accès : inchangés (droits ACCOUNTING donnés dans le back-office Favor Group, comme avant).
+
+## 16. Adresses e-mail jetables refusées partout (29/12/2026)
+- Inscription (`users/signup`), changement d'e-mail (`users/me/email`), création et modification d'un compte par l'admin
+  (tous rôles), invitations : une adresse jetable (yopmail, mailinator, guerrillamail et sa famille, temp-mail…) est refusée.
+- Liste élargie dans `security/disposable-email.util.ts` ; `DISPOSABLE_EMAIL_EXTRA_DOMAINS` pour en ajouter sans redéployer.
