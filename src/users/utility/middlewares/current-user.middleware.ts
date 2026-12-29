@@ -221,7 +221,11 @@ export class CurrentUserMiddleware implements NestMiddleware {
       const reqPathMfa = String(req.originalUrl || req.url || '').split('?')[0];
       const reqPlatformRaw = req.headers['x-platform'] || req.headers['platform'] || req.headers['x-platform-type'];
       const reqPlatform = String(Array.isArray(reqPlatformRaw) ? reqPlatformRaw[0] : reqPlatformRaw || '').toLowerCase().trim();
-      if (this.twoFactor && !tokenMfa && !CurrentUserMiddleware.MFA_EXEMPT.test(reqPathMfa)) {
+      // ⏸️ Pause temporaire (ADMIN_2FA_PAUSED_PLATFORMS) : jeton obtenu sur l'application en pause ET utilisé par elle
+      const mfaPaused =
+        !!this.twoFactor && this.twoFactor.isPausedPlatform((payload as any).plt) && this.twoFactor.isPausedPlatform(reqPlatform);
+      (req as any).mfaPaused = mfaPaused;
+      if (this.twoFactor && !tokenMfa && !mfaPaused && !CurrentUserMiddleware.MFA_EXEMPT.test(reqPathMfa)) {
         // 🛡️ 29/12/2026 : la 2FA dépend aussi de la ROUTE appelée (l'en-tête x-platform est choisi par l'appelant).
         //    Routes du back-office (RH, paie, finance, comptabilité, commercial, service client…) : un compte
         //    ADMIN / SUPER_ADMIN ou membre d'une entreprise doit avoir un jeton passé par la 2FA.

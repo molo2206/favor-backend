@@ -56,7 +56,7 @@ export class AdminOrCompanyPermissionGuard implements CanActivate {
 
     // 🛡️ 28/12/2026 : les droits d'entreprise sur ces routes d'administration exigent un jeton passé par la 2FA
     //    (sinon un collaborateur connecté sur l'app mobile, sans 2FA, appellerait directement ces routes)
-    if (String(process.env.ADMIN_2FA_MODE ?? '').trim().toLowerCase() === 'required' && user.mfa !== true) {
+    if (String(process.env.ADMIN_2FA_MODE ?? '').trim().toLowerCase() === 'required' && user.mfa !== true && req.mfaPaused !== true) {
       throw new ForbiddenException('Reconnectez-vous au back-office avec la double authentification.');
     }
 

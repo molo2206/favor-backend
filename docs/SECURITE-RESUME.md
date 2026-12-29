@@ -207,3 +207,10 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Les comptes ADMIN sur `x-platform: mobile` se connectent sans code. Pour qu'ils gardent leurs droits ADMIN sur mobile : `ADMIN_RIGHTS_REQUIRE_2FA_ROLES=` (vide).
 - Garde-fou dans le code : les routes du back-office (RH, paie, comptabilité, commercial, sécurité, audit…) et les routes sensibles exigent TOUJOURS un jeton passé par la 2FA pour un compte ADMIN / SUPER_ADMIN ou un membre d'entreprise, quel que soit `x-platform`.
 - `package.json` : ajout de `keyv` (dépendance de `@nestjs/cache-manager`, non installée avec `legacy-peer-deps`).
+
+## 18. Pause temporaire de la 2FA sur le back-office Group (29/12/2026 14:45)
+
+- `.env` : `ADMIN_2FA_PAUSED_PLATFORMS=group` → sur `x-platform: group`, aucun code à la connexion ; routes du back-office, routes sensibles et droits d'entreprise accessibles sans 2FA, si le jeton a été obtenu sur `group` et est utilisé par `group`.
+- Le back-office Help (`admin`) garde la 2FA.
+- Pour remettre la 2FA : supprimer la ligne `ADMIN_2FA_PAUSED_PLATFORMS` puis `pm2 restart … --update-env`. Aucun déploiement nécessaire.
+- Risque pendant la pause : un mot de passe volé suffit pour entrer dans le back-office Group. Pause à garder la plus courte possible.

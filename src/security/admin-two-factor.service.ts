@@ -81,8 +81,19 @@ export class AdminTwoFactorService {
     return this.list('ADMIN_2FA_EXEMPT_PLATFORMS', '').includes(p);
   }
 
+  /**
+   * ⏸️ PAUSE TEMPORAIRE de la 2FA pour une application : ADMIN_2FA_PAUSED_PLATFORMS="group".
+   *    Sur cette application : pas de code à la connexion, routes du back-office et droits d'entreprise
+   *    accessibles sans 2FA. À RETIRER dès que l'application avec l'écran 2FA est publiée.
+   */
+  isPausedPlatform(platform?: string | null): boolean {
+    const p = String(platform ?? '').trim().toLowerCase();
+    return !!p && this.list('ADMIN_2FA_PAUSED_PLATFORMS', '').includes(p);
+  }
+
   isProtected(user: { role?: any }, platform?: string | null): boolean {
     const p = String(platform ?? '').trim().toLowerCase();
+    if (this.isPausedPlatform(p)) return false;
     if (p && this.platforms().includes(p)) return true;
     if (this.isExemptPlatform(p)) return false;
     return this.roles().includes(String(user?.role ?? '').toUpperCase());
@@ -98,7 +109,7 @@ export class AdminTwoFactorService {
   /** Application qui exige une session passée par la 2FA (ADMIN_2FA_PLATFORMS), quand ADMIN_2FA_MODE=required */
   platformNeedsMfa(platform?: string | null): boolean {
     const p = String(platform ?? '').trim().toLowerCase();
-    return this.mode === 'required' && !!p && this.platforms().includes(p);
+    return this.mode === 'required' && !!p && this.platforms().includes(p) && !this.isPausedPlatform(p);
   }
 
   /** Compte administrateur (pour les adresses e-mail jetables) */
