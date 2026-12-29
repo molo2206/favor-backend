@@ -214,3 +214,11 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Le back-office Help (`admin`) garde la 2FA.
 - Pour remettre la 2FA : supprimer la ligne `ADMIN_2FA_PAUSED_PLATFORMS` puis `pm2 restart … --update-env`. Aucun déploiement nécessaire.
 - Risque pendant la pause : un mot de passe volé suffit pour entrer dans le back-office Group. Pause à garder la plus courte possible.
+
+## 19. Seuls les sites de la liste passent (29/12/2026 15:40)
+
+- `CORS_MODE=enforce` + `CORS_ALLOWED_ORIGINS=<liste>` : un navigateur sur un site hors liste reçoit 403 `ORIGIN_NOT_ALLOWED`.
+- La liste par défaut ne contient plus aucun `localhost` (à ajouter dans `CORS_ALLOWED_ORIGINS` en TEST seulement).
+- `ORIGIN_STRICT_MODE=block` : une requête SANS Origin qui se présente comme un site web (`x-platform` admin, group ou web) reçoit 403 `ORIGIN_REQUIRED` (ex. front local qui appelle l'API depuis son serveur). `warn` : journal `[ORIGIN-STRICT]` seulement.
+- Toujours acceptés : applications mobiles (x-platform mobile, seller… ou absent), `ORIGIN_STRICT_EXCLUDE_PATHS` (défaut pawapay/callback, fpay/link-user), `ORIGIN_STRICT_ALLOW_IPS` (défaut 127.0.0.1).
+- Un front web rendu côté serveur (Next.js SSR/server actions) qui appelle l'API sans Origin sera refusé : il doit appeler l'API depuis le navigateur.
