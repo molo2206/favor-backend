@@ -1,0 +1,179 @@
+# Favor Help — résumé des changements de sécurité (28/12/2026)
+
+Détails : `docs/SECURITE-2026-12.md`, `docs/INVITATIONS-COLLABORATEURS.md`, `docs/ROUTES-A-REVOIR.md`.
+
+## 1. Connexion et comptes
+- **Limite de tentatives** sur la connexion, le mot de passe oublié et la vérification des codes :
+  - 20 essais par IP en 10 minutes ;
+  - après 5 échecs, le compte est bloqué 15 minutes ;
+  - après 5 codes faux, les codes en cours sont annulés.
+- **Codes OTP** à 6 chiffres, tirés au hasard de façon sûre (`OTP_DIGITS`).
+- **Double authentification** (Google Authenticator, Microsoft Authenticator, Authy) pour ADMIN et SUPER_ADMIN (`ADMIN_2FA_MODE=required`) :
+  - première activation : code e-mail, puis QR code, puis code de l'application ;
+  - un même code n'est accepté qu'une fois ;
+  - 5 codes faux bloquent 15 minutes ;
+  - connexion Google / Apple refusée aux admins ;
+  - réinitialisation par un SUPER_ADMIN.
+
+  L'ancienne 2FA est corrigée : elle acceptait des codes vieux de 30 minutes et renvoyait le code valide.
+- **Adresses e-mail jetables** (yopmail…) refusées pour les admins et le back-office des entreprises.
+- **Rôles** :
+  - seul un SUPER_ADMIN donne le rôle ADMIN ;
+  - le changement de rôle et l'activation/désactivation d'un compte sont réservés au SUPER_ADMIN ;
+  - un collaborateur sans rôle ADMIN ne modifie ni ne débloque jamais un compte administrateur.
+
+## 2. Collaborateurs : invitations par e-mail (comme GitHub)
+- Plus d'ajout direct : l'invité reçoit un e-mail Accepter / Refuser. Il crée son compte s'il n'en a pas. Le lien est à usage unique et valable 7 jours.
+- L'acceptation ne passe plus le compte ADMIN : l'accès vient des **permissions d'entreprise**.
+- `POST /company/assign` est désactivé. `POST /company/admin/permissions` ne modifie que les membres existants, et seulement par le propriétaire ou un SUPER_ADMIN.
+- Les routes du back-office (colis admin, prix, collecte, utilisateurs, service client) acceptent le rôle ADMIN **ou** la permission d'entreprise :
+  - un colis doit concerner l'entreprise du collaborateur ;
+  - les routes de toute la plateforme sont réservées aux entreprises listées dans `PLATFORM_COMPANY_IDS`.
+
+## 3. Routes fermées
+- **Ouvertes sans connexion**, maintenant réservées :
+  - suppression d'un compte → SUPER_ADMIN ;
+  - liste de tous les utilisateurs, service client (dont l'envoi de SMS), e-mail de test → ADMIN ou permission.
+- **Ouvertes à tout compte connecté**, maintenant ADMIN ou permission :
+  - création et modification d'utilisateurs, déblocage ;
+  - entreprises admin, statut d'entreprise, pays, villes ;
+  - WhatsApp, PawaPay ;
+  - types de transport, réindexation des images ;
+  - colis admin.
+- **Journal d'audit** réservé au SUPER_ADMIN.
+- Environ 475 routes d'écriture restent protégées seulement par la connexion : liste dans `ROUTES-A-REVOIR.md`.
+- ⚠️ Le garde existant `CompanyPermissionsGuard` ne vérifie rien (il lit une mauvaise clé de métadonnées) : il est à corriger.
+
+## 4. Argent et F-Pay
+- Fidélité : plus aucun versement vers F-Pay. Le compte fidélité n'est plus créé par Favor Help, il est créé côté admin F-Pay.
+- Paiement par compte F-Pay gardé seulement pour les **commandes** et les **chauffeurs**. La recopie des paiements Mobile Money dans F-Pay est gardée seulement pour ces deux cas.
+- Retirés : le parrainage des réservations et la paie RH par F-Pay.
+- Routes désactivées :
+  - `POST /fpay/pay/mobile-money` : créditait F-Pay sans paiement réel ;
+  - `POST /fpay/send` : envoyait de l'argent du compte FAVOR LOGISTIQUE à n'importe qui.
+- Chaque liaison et déliaison F-Pay est enregistrée, avec une alerte quand le compte lié change.
+
+## 5. Réseau
+- Refus des VPN, proxys et Tor : `PROXY_BLOCK_MODE=block`, limité à `PROXY_BLOCK_ONLY_PATHS` (ex. `auth,/api/v1/security,/api/v1/audit-logs`).
+- À faire sur le serveur : ligne Apache `X-Real-IP` (adresse réelle du visiteur), ufw déjà actif.
+
+## 6. Surveillance
+- **Alertes immédiates** par e-mail (`SECURITY_ALERT_EMAILS`) et WhatsApp (`SECURITY_ALERT_WHATSAPP`) :
+  - nouveau compte ADMIN, même créé directement en base ;
+  - rafale de connexions, compte bloqué ;
+  - codes 2FA faux, admin avec adresse jetable ;
+  - changement de liaison F-Pay ;
+  - invitation acceptée ;
+  - journal d'audit vide.
+- **Tableau de bord SUPER_ADMIN** : `/api/v1/security` (alertes, admins avec l'état de leur 2FA, liaisons F-Pay, réinitialisation de la 2FA).
+- **Journal d'audit protégé** :
+  - modification interdite en base, et effacement interdit pour les entrées de moins de 180 jours ;
+  - copie chaque nuit, compressée avec son empreinte SHA-256, gardée sur le serveur (`AUDIT_EXPORT_DIR`) et envoyée hors du serveur (`AUDIT_EXPORT_EMAILS`).
+
+## 7. À exécuter / régler
+1. SQL (phpMyAdmin, root) :
+   - `securite-favor-deux-bases.sql`
+   - `invitations-collaborateurs-deux-bases.sql`
+   - `incident-20261228-neutraliser-favor_db.sql`, s'il n'est pas encore passé
+2. `.env` :
+   - `SECURITY_ALERT_EMAILS`, `SECURITY_ALERT_WHATSAPP`
+   - `PROXY_BLOCK_MODE=block`, `PROXY_BLOCK_ONLY_PATHS`, `PROXY_CHECK_API_KEY`
+   - `AUDIT_EXPORT_EMAILS`
+   - `INVITATION_URL`, `PLATFORM_COMPANY_IDS`
+   - `PERM_*_RESOURCES` si les noms de vos ressources diffèrent des valeurs par défaut
+   - `OTP_DIGITS=6`
+   - `ADMIN_2FA_MODE=required`, une fois le back-office déployé
+3. Serveur : ligne Apache `X-Real-IP`.
+4. Changer :
+   - les mots de passe et `JWT_SECRET` ;
+   - les clés F-Pay ;
+   - le mot de passe par défaut des comptes créés par un admin (`FavorHelp@2025`).
+
+## 8. Liaison F-Pay (28/12/2026, soir)
+- `POST /fpay/link-user` (rappel de F-Pay, sans connexion) permettait à **n'importe qui** de lier n'importe quel compte Favor à son propre compte F-Pay, et de détourner par exemple les retraits d'un chauffeur. Il est maintenant accepté seulement :
+  - avec l'en-tête secret `x-fpay-link-secret`, égal à `FPAY_LINK_CALLBACK_SECRET` (la même valeur dans le `.env` de F-Pay) ;
+  - pour un utilisateur qui a lancé la liaison depuis Favor Help, connecté, dans les 15 dernières minutes (`FPAY_LINK_PENDING_MINUTES`).
+- La liaison par jeton ne se fait plus « en local » quand F-Pay ne confirme pas le jeton : un faux jeton était accepté (`FPAY_LINK_ALLOW_LOCAL=true` rétablit l'ancien comportement, déconseillé).
+
+## 9. Double authentification selon l'application (28/12/2026, soir)
+- La 2FA ne dépend plus du rôle mais de l'**application** (en-tête `x-platform`). Avec `ADMIN_2FA_MODE=required` et `ADMIN_2FA_PLATFORMS=group,admin` (défaut), **tout compte** qui se connecte au back-office Group ou Help doit la passer, quel que soit son rôle (collaborateurs invités compris).
+- Sur ces applications, la connexion Google / Apple est refusée et les adresses e-mail jetables sont interdites.
+- Les applications mobiles (`mobile`, `ios`, `android`, `driver`, `seller`) et le site `web` ne la demandent pas.
+- `ADMIN_2FA_ROLES` (vide par défaut) exige en plus la 2FA pour certains rôles sur **toutes** les applications. Conseil : `ADMIN_2FA_ROLES=ADMIN,SUPER_ADMIN`. Sinon, un mot de passe admin volé peut se connecter en annonçant `x-platform: mobile`, et le jeton obtenu ouvre les mêmes routes.
+
+## 10. Failles fermées le 28/12/2026 (soir)
+
+### 10.1 Connexion Google / Apple vérifiée par le serveur
+- `POST /users/google-login` : l'app envoie **`idToken`** (jeton Google). Le serveur vérifie la signature (clés Google), l'émetteur, l'audience (`GOOGLE_CLIENT_IDS`), l'expiration et `email_verified`, puis utilise **l'e-mail du jeton**. Un e-mail envoyé différent du jeton → 401.
+- `POST /users/apple-login` : l'app envoie **`identityToken`** (jeton Apple). Vérifié avec les clés Apple et `APPLE_CLIENT_IDS` ; l'identifiant utilisé est le `sub` du jeton.
+- `SOCIAL_LOGIN_TOKEN_MODE=required` (défaut) : sans jeton → 401 « Mettez à jour l'application ».
+  `compat` (transition) : sans jeton, accepté seulement pour un simple compte client (rôle CUSTOMER, aucune entreprise, pas de F-Pay lié), jamais sur group / admin / driver / seller. Chaque refus crée l'alerte `SOCIAL_LOGIN_NO_TOKEN_REFUSED`.
+- Fichier : `security/social-token-verifier.ts` (jwks-rsa + jsonwebtoken, déjà dans le projet).
+
+### 10.2 La 2FA ne se contourne plus
+- Le jeton contient maintenant `plt` (application d'origine) et `mfa` (vrai seulement si la connexion a passé la 2FA). Le renouvellement garde la valeur d'origine ; le changement d'entreprise la recopie.
+- `CurrentUserMiddleware`, quand `ADMIN_2FA_MODE=required` :
+  - requête du back-office (`x-platform` dans `ADMIN_2FA_PLATFORMS`) avec un jeton sans 2FA → **401 `TWO_FACTOR_REQUIRED`** (sauf signin, refresh-token, google-login, apple-login, logout) ;
+  - ailleurs, un jeton sans 2FA perd les droits des rôles `ADMIN_RIGHTS_REQUIRE_2FA_ROLES` (défaut ADMIN,SUPER_ADMIN) : le compte est traité comme CUSTOMER sur la requête.
+- Le rôle est relu en base à chaque requête (un rôle retiré prend effet tout de suite).
+- `AdminOrCompanyPermissionGuard` : les droits d'entreprise exigent aussi un jeton 2FA.
+- Conséquence : un ADMIN connecté sur l'app mobile (avec mot de passe, Google ou Apple) n'a plus aucun droit d'administration.
+
+### 10.3 Routes qui étaient ouvertes
+| Route | Maintenant |
+|---|---|
+| `operations` (tout) | ADMIN / SUPER_ADMIN ; `user/:userId` et `balance/:userId` : soi-même ou admin |
+| `pricings`, `service-zones` POST/PATCH/DELETE | ADMIN / SUPER_ADMIN (lecture inchangée) |
+| `files` upload | compte connecté ; DELETE : ADMIN / SUPER_ADMIN |
+| `roles` DELETE, `type-companies` DELETE | ADMIN / SUPER_ADMIN |
+| `taux-company` GET :id | compte connecté ; PATCH / DELETE : seulement un taux de son entreprise active (SUPER_ADMIN : tous) |
+
+### 10.4 @AuthorizeRoles appliqué partout
+`AuthorizeGuard` est enregistré en garde global (`APP_GUARD`) et lit la méthode et le contrôleur.
+- liste avec CUSTOMER → tout compte connecté (comme avant, rien ne casse pour clients, chauffeurs, vendeurs) ;
+- liste d'administration (ADMIN / SUPER_ADMIN sans CUSTOMER) → rôle obligatoire, SUPER_ADMIN passe toujours ;
+- autre liste (ex. DELIVER seul) → inchangé ;
+- route `@AllowCompanyPermission` → laissée à `AdminOrCompanyPermissionGuard`.
+Routes désormais réellement protégées : company/transactions (création, modification, statut, payé, suppression), bookings (liste, suppression), roles, platforms, category, type-companies, app-setting, services (statut, suppression, prestataires), travel (statut, liste, suppression).
+
+### 10.5 Liaison F-Pay
+Sans `FPAY_LINK_CALLBACK_SECRET`, le rappel de liaison est maintenant **refusé** (503). `FPAY_LINK_ALLOW_NO_SECRET=true` le réautorise temporairement. Le corps du rappel n'est plus écrit dans les journaux.
+
+### 10.6 Nouvelles clés .env
+```
+GOOGLE_CLIENT_IDS=<id client Android>,<id client iOS>,<id client Web>
+APPLE_CLIENT_IDS=<bundle id iOS>,<service id web>
+SOCIAL_LOGIN_TOKEN_MODE=required
+ADMIN_RIGHTS_REQUIRE_2FA_ROLES=ADMIN,SUPER_ADMIN
+FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
+```
+
+### 10.7 Applications à adapter
+- favor_mobile, favorSeller, favor_web : ajouter `idToken` (Google) au corps de `google-login`, `identityToken` (Apple) au corps de `apple-login`. Les autres champs ne changent pas.
+- Back-offices Group et Help : sur une réponse 401 avec `code = TWO_FACTOR_REQUIRED`, vider la session et renvoyer à l'écran de connexion.
+
+## 11. Compte F-Pay LOGISTIQUE retiré (29/12/2026)
+- Favor Help n'utilise plus `FPAY_API_KEY_LOGISTIC` (plus exigée au démarrage, retirée des paramètres système avec `FPAY_SHIPMENT_ACCOUNT`).
+- `makeSend` et `makeSendFavorhelp` (envois payés par LOGISTIQUE) renvoient 410.
+- **Taxi** : avant, la course payée « par F-Pay » était payée par le compte LOGISTIQUE et le client n'était jamais débité. Maintenant le client paie avec son propre F-Pay (`access_token`) via `api/external/pay`, l'argent arrive sur le compte TAXI (`FAVOR_API_TAXI`, permission « pay » nécessaire côté F-Pay).
+- Côté F-Pay : la route `api/external/send/taxi` renvoie 410 (`SEND_TAXI_ROUTE_ENABLED=true` la rouvre) ; SQL `fpay-retrait-logistique-wallet_db_f_pay.sql` : clés LOGISTIQUE désactivées, « pay » ajoutée à la clé TAXI.
+
+## 12. Compléments du 29/12/2026
+- **2FA selon la route** (plus seulement l'en-tête `x-platform`) : sur les routes du back-office
+  (`backoffice/*` dont la comptabilité, `hr`, `payroll`, `commercial`, `positions`, `service-client`, `agency`,
+  `ticketing`, `transfers`, `message-logs`, `ads/admin`, `security`, `audit`), un compte ADMIN / SUPER_ADMIN
+  ou membre d'une entreprise doit avoir un jeton passé par la 2FA, sinon 401 `TWO_FACTOR_REQUIRED`.
+  Exceptions clients : `POST service-client/tickets|complaints` et `GET service-client/tickets|complaints/me`.
+  `BACKOFFICE_2FA_PATHS` remplace la liste des préfixes si besoin.
+- **Mode compat Google/Apple** : en plus du rôle, un compte qui a des courses comme chauffeur, un véhicule,
+  un profil chauffeur, un portefeuille de gains ou des retraits chauffeur exige le jeton.
+- `jwks-rsa` est dans `package.json` et `package-lock.json` : `npm install` avant `npm run build`.
+
+## 13. Page d'invitation et filtre VPN (29/12/2026)
+- Page servie par le backend : `GET /api/v1/company/invitations/page?token=…` (même charte que les documents Word).
+  Boutons Accepter / Refuser fonctionnels : création de compte (nom, téléphone, mot de passe) ou connexion
+  (mot de passe + code Google Authenticator si demandé), puis bouton vers le site.
+- `.env` : `INVITATION_PAGE_URL` = adresse publique de cette page ; `INVITATION_REDIRECT_URL` = site après l'action
+  (test `http://localhost:3001/`, prod `https://www.favorhelp.com/`).
+- E-mail d'invitation au même style (bandeau bleu, encadré, pied de page).
+- Filtre VPN / proxy : désactivé par défaut (`PROXY_BLOCK_MODE` absent = off) ; `log` ou `block` pour le réactiver.
