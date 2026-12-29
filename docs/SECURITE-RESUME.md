@@ -177,3 +177,14 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
   (test `http://localhost:3001/`, prod `https://www.favorhelp.com/`).
 - E-mail d'invitation au même style (bandeau bleu, encadré, pied de page).
 - Filtre VPN / proxy : désactivé par défaut (`PROXY_BLOCK_MODE` absent = off) ; `log` ou `block` pour le réactiver.
+
+## 14. Contrôle des droits d'entreprise réparé (29/12/2026)
+- `CompanyPermissionsGuard` lisait la mauvaise clé ('permission_required' au lieu de 'permissions') et `request.user`
+  (jamais rempli) : il laissait passer tout membre d'une entreprise sur 163 routes. Corrigé : lit `permissions`
+  (objet ou tableau) et l'ancienne clé, utilise `request.currentUser`, vérifie le droit dans `company_has_user_resource`
+  (nom de ressource, branche active ou sans branche, can_manage = tout). Propriétaire et ADMIN/SUPER_ADMIN passent.
+  `COMPANY_PERMISSIONS_MODE=warn` : refus seulement journalisés (transition). `COMPANY_PERMISSIONS_BYPASS_ROLES` modifiable.
+- `delivery/pickups/:id/assign` : celui qui attribue doit avoir PICKUP can_manage sur une branche de la ville du colis.
+- 2FA exigée aussi sur : company/invitations (sauf lien, page, « mes invitations »), company/collaborators, company/admin,
+  work-schedules (sauf me / check), pickup-tariffs (écriture), delivery/pickups/:id/assign|deliverers, delivery/pickups/assigned,
+  delivery/orders/:id/assign. `BACKOFFICE_2FA_EXTRA_OFF=true` les désactive.

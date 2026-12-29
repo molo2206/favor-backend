@@ -714,6 +714,25 @@ export class BranchDeliveryService {
       );
     }
 
+    // 🛡️ 29/12/2026 : celui qui attribue doit gérer les ramassages DANS LA VILLE du colis
+    //    (avant : n'importe quel membre d'entreprise pouvait attribuer n'importe quel ramassage). ADMIN / SUPER_ADMIN : partout.
+    const actorRole = String((actor as any)?.role ?? '').toUpperCase();
+    if (actorRole !== 'ADMIN' && actorRole !== 'SUPER_ADMIN') {
+      const actorRights: any[] = cityIds.length
+        ? await this.dataSource.query(
+            `SELECT 1 AS ok FROM user_has_company uhc
+               JOIN company_has_user_resource chur ON chur.userCompanyId = uhc.id AND chur.status = 1 AND chur.can_manage = 1
+               JOIN resources r ON r.id = chur.resourceId
+               JOIN branches b ON b.id = chur.branchId
+              WHERE uhc.userId = ? AND UPPER(r.name) IN (?) AND b.cityId IN (?) LIMIT 1`,
+            [actor.id, this.pickupResources, cityIds],
+          )
+        : [];
+      if (!actorRights.length) {
+        throw new ForbiddenException("Vous ne gérez pas les ramassages de la ville de ce colis.");
+      }
+    }
+
     // Déjà pris par un AUTRE livreur ?
     if (shipment.pickupDelivererId && shipment.pickupDelivererId !== deliverId) {
       throw new ConflictException(this.t('delivery_branch.already_taken', lang));

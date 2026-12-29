@@ -1,0 +1,3 @@
+Favor Help backend — version 2026-12-29 03:20 (Kinshasa/Goma UTC+2)
+Contient : droits d entreprise réparés, 2FA collaborateurs/ramassages, 2FA par route back-office, page d'invitation, LOGISTIQUE retiré, filtre VPN off par défaut, jetons Google/Apple vérifiés.
+Vérifier après build : grep -rl invitationPageHtml dist

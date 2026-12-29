@@ -78,6 +78,29 @@ export class CurrentUserMiddleware implements NestMiddleware {
     const p = path.replace(/^\/api\/v\d+\//, '').replace(/^\/+/, '');
     return prefixes.some((x) => p === x || p.startsWith(x + '/'));
   }
+  /**
+   * 🛡️ 29/12/2026 : routes sensibles HORS des préfixes du back-office, protégées par la 2FA
+   *    (gestion des collaborateurs et invitations, horaires, tarifs de ramassage, attribution des ramassages).
+   *    BACKOFFICE_2FA_EXTRA_OFF=true les désactive.
+   */
+  private static readonly BO_EXTRA_RULES: { re: RegExp; methods?: string[] }[] = [
+    { re: /^company\/invitations(\/|$)(?!token\/|me\/?$|page\/?$)/ },
+    { re: /^company\/collaborators(\/|$)/ },
+    { re: /^company\/admin(\/|$)/ },
+    { re: /^work-schedules(\/|$)(?!me\/?$|check\/?$)/ },
+    { re: /^pickup-tariffs(\/|$)/, methods: ['POST', 'PUT', 'PATCH', 'DELETE'] },
+    { re: /^delivery\/pickups\/[^/]+\/assign\/?$/ },
+    { re: /^delivery\/pickups\/[^/]+\/deliverers\/?$/ },
+    { re: /^delivery\/pickups\/assigned\/?$/ },
+    { re: /^delivery\/orders\/[^/]+\/assign\/?$/ },
+  ];
+  static isSensitiveRoute(path: string, method: string): boolean {
+    if (String(process.env.BACKOFFICE_2FA_EXTRA_OFF ?? '').toLowerCase() === 'true') return false;
+    const p = path.replace(/^\/api\/v\d+\//, '').replace(/^\/+/, '');
+    const m = String(method || '').toUpperCase();
+    return CurrentUserMiddleware.BO_EXTRA_RULES.some((r) => r.re.test(p) && (!r.methods || r.methods.includes(m)));
+  }
+
   /** Routes du back-office utilisées par les clients depuis les apps (créer / voir SES tickets et réclamations) */
   private static readonly BO_CUSTOMER_ROUTES: { re: RegExp; methods: string[] }[] = [
     { re: /\/service-client\/(tickets|complaints)\/?$/, methods: ['POST'] },
@@ -205,7 +228,7 @@ export class CurrentUserMiddleware implements NestMiddleware {
         //    Un simple client (aucune entreprise) garde ses routes (ses tickets, ses réclamations).
         if (
           this.twoFactor.mode === 'required' &&
-          CurrentUserMiddleware.isBackOfficeRoute(reqPathMfa) &&
+          (CurrentUserMiddleware.isBackOfficeRoute(reqPathMfa) || CurrentUserMiddleware.isSensitiveRoute(reqPathMfa, req.method)) &&
           !CurrentUserMiddleware.BO_CUSTOMER_ROUTES.some((r) => r.re.test(reqPathMfa) && r.methods.includes(String(req.method).toUpperCase())) &&
           (this.twoFactor.roleNeedsMfa(role) || (await this.isCompanyMember(payload.id)))
         ) {
