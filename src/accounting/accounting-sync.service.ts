@@ -109,6 +109,9 @@ export class AccountingSyncService {
   // ═════════════════════ Lancement ═════════════════════
   @Cron('0 */5 * * * *', { timeZone: ACC_TZ })
   async cronSync() {
+    // 🧾 29/12/2026 : la comptabilité est saisie à la main par le comptable — plus aucune écriture automatique.
+    //    ACCOUNTING_AUTO_POSTING=true la réactiverait (déconseillé).
+    if (!AccountingSyncService.autoAllowed()) return;
     try {
       const ledgers = await this.dataSource.manager.find(AccLedgerEntity, { where: { autoPosting: true, active: true } });
       for (const l of ledgers) {
@@ -124,7 +127,14 @@ export class AccountingSyncService {
   }
 
   /** Comptabilise ce qui est nouveau, annule ce qui a été annulé, recalcule ce qui était en attente */
+  static autoAllowed(): boolean {
+    return String(process.env.ACCOUNTING_AUTO_POSTING ?? 'false').trim().toLowerCase() === 'true';
+  }
+
   async sync(ledgerId: string | null, user: AccUserRef | null, only?: SourceType[]) {
+    if (!AccountingSyncService.autoAllowed()) {
+      throw new BadRequestException("Écritures automatiques désactivées : les écritures sont saisies par le comptable (POST backoffice/accounting/entries).");
+    }
     const ledger = await this.core.getLedger(ledgerId);
     if (!ledger.autoPosting || !ledger.startDate) {
       throw new BadRequestException('Activez les écritures automatiques et indiquez la date de départ du dossier (PATCH ledgers/:id : autoPosting, startDate).');

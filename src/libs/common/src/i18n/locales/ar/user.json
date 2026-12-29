@@ -213,5 +213,6 @@
   "user.session_reason.LIMIT_EXCEEDED": "عدد كبير جداً من الجلسات المفتوحة",
   "user.session_reason.EXPIRED": "منتهية",
   "user.otp_sent_email_sms": "تم إرسال رمز OTP إلى بريدك الإلكتروني وعبر رسالة نصية.",
-  "user.welcome_sms_body": "مرحباً بك في Favor Help {{name}}! تم إنشاء حسابك. رمز الإحالة الخاص بك: {{referralCode}}"
+  "user.welcome_sms_body": "مرحباً بك في Favor Help {{name}}! تم إنشاء حسابك. رمز الإحالة الخاص بك: {{referralCode}}",
+  "user.invalid_credentials": "البريد الإلكتروني أو الهاتف أو كلمة المرور غير صحيحة."
 }

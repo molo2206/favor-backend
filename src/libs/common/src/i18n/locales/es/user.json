@@ -213,5 +213,6 @@
   "user.session_reason.LIMIT_EXCEEDED": "Demasiadas sesiones abiertas",
   "user.session_reason.EXPIRED": "Caducada",
   "user.otp_sent_email_sms": "Se ha enviado un código OTP a su correo y por SMS.",
-  "user.welcome_sms_body": "¡Bienvenido a Favor Help {{name}}! Su cuenta ha sido creada. Su código de referido: {{referralCode}}"
+  "user.welcome_sms_body": "¡Bienvenido a Favor Help {{name}}! Su cuenta ha sido creada. Su código de referido: {{referralCode}}",
+  "user.invalid_credentials": "Correo, teléfono o contraseña incorrectos."
 }

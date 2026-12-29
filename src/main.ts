@@ -1,3 +1,4 @@
+import { allowedOriginsMiddleware } from './common/security/cors/allowed-origins.middleware';
 // ✅ EN PREMIER : plus de threads pour les fichiers / DNS / gzip / images (avant toute autre opération)
 import './common/perf/threadpool';
 // ✅ Paramètres système : les valeurs de la base (system_settings) remplacent le .env AVANT le chargement des modules
@@ -54,10 +55,12 @@ async function bootstrap() {
 
   // ✅ Diagnostic : « ⛔ Boucle bloquée X ms » dans pm2 logs quand le serveur gèle, avec les routes en cause
   app.use(recentRequestsTracker());
+
+  // 🛡️ Sites web autorisés (CORS) gérés par l'application : CORS_ALLOWED_ORIGINS / CORS_MODE (29/12/2026)
+  app.use(allowedOriginsMiddleware());
   startEventLoopMonitor();
 
-  // ⚠️ AUCUNE CONFIGURATION CORS ICI
-  // Ni app.enableCors(), ni middleware OPTIONS global
+  // CORS : géré par allowedOriginsMiddleware (ci-dessus), plus par Apache. Pas de app.enableCors().
 
   // ✅ Compression gzip des réponses JSON (listes 5 à 10 fois plus légères sur le réseau).
   //    Paquet « compression » (npm install) ; si absent, le serveur démarre sans compression.

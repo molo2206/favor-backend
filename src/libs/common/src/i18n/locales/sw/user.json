@@ -213,5 +213,6 @@
   "user.session_reason.LIMIT_EXCEEDED": "Vipindi vingi mno vimefunguliwa",
   "user.session_reason.EXPIRED": "Imeisha muda",
   "user.otp_sent_email_sms": "Msimbo wa OTP umetumwa kwa barua pepe yako na kwa SMS.",
-  "user.welcome_sms_body": "Karibu Favor Help {{name}}! Akaunti yako imeundwa. Msimbo wako wa rufaa: {{referralCode}}"
+  "user.welcome_sms_body": "Karibu Favor Help {{name}}! Akaunti yako imeundwa. Msimbo wako wa rufaa: {{referralCode}}",
+  "user.invalid_credentials": "Barua pepe, simu au nenosiri si sahihi."
 }

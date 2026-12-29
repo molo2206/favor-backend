@@ -50,6 +50,9 @@ import {
   CancelOutflowDto,
   OutflowAvailableQueryDto,
   OutflowGuideQueryDto,
+  CreateEntryDto,
+  UpdateEntryDto,
+  ReverseEntryDto,
 } from './dto/accounting.dto';
 
 const who = (u: UserEntity) => ({ id: u?.id, fullName: u?.fullName, role: u?.role });
@@ -78,7 +81,8 @@ export class FavorGroupAccountingGuard implements CanActivate {
 /**
  * 📒 COMPTABILITÉ — BACK-OFFICE FAVOR GROUP — /backoffice/accounting
  * Permission ACCOUNTING : lecture (voir), création, mise à jour, suppression, gestion (synchroniser, clôturer une période, valider).
- * Les opérations du système, plus les SORTIES MANUELLES (brouillon → validation → annulation). Pas d'écriture libre,
+ * 29/12/2026 : PLUS d'écritures automatiques ; saisie libre par le comptable (POST entries, PATCH/DELETE entries/:id,
+ * POST entries/:id/validate, POST entries/:id/reverse { reason }) et SORTIES MANUELLES (brouillon → validation → annulation).
  * pas d'immobilisation, pas de bilan.
  *
  * Tableau de bord   GET dashboard (?from=&to=&countryId=&branchId=&currency=)
@@ -391,6 +395,31 @@ export class AccountingController {
   @Permissions({ resource: ACC, action: 'canRead' })
   entry(@Param('id', ParseUUIDPipe) id: string) {
     return this.admin.getEntryDetail(id).then((data) => ({ data }));
+  }
+
+  // ✍️ Saisie libre par le comptable (29/12/2026) : brouillon → validation → annulation par contre-passation
+  @Post('entries')
+  @Permissions({ resource: ACC, action: 'canManage' })
+  createEntry(@Body() dto: CreateEntryDto, @CurrentUser() u: UserEntity) {
+    return this.admin.createEntry(dto, who(u));
+  }
+
+  @Patch('entries/:id')
+  @Permissions({ resource: ACC, action: 'canManage' })
+  updateEntry(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateEntryDto, @CurrentUser() u: UserEntity) {
+    return this.admin.updateEntry(id, dto, who(u));
+  }
+
+  @Delete('entries/:id')
+  @Permissions({ resource: ACC, action: 'canManage' })
+  deleteEntry(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: UserEntity) {
+    return this.admin.deleteEntry(id, who(u));
+  }
+
+  @Post('entries/:id/reverse')
+  @Permissions({ resource: ACC, action: 'canManage' })
+  reverseEntry(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReverseEntryDto, @CurrentUser() u: UserEntity) {
+    return this.admin.reverseEntry(id, dto, who(u));
   }
 
   @Post('entries/:id/validate')

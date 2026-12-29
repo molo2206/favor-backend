@@ -73,6 +73,9 @@ import { isStoredFileUrl } from 'src/files/media-url.util';
 
 @Injectable()
 export class UsersService {
+  /** 🛡️ Empreinte bcrypt factice : la vérification prend le même temps quand le compte n'existe pas */
+  private static readonly DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8xPiN5S8p1oQ9Zl1sQf6m3A0X1y3zG';
+
   constructor(
     @InjectRepository(UserEntity)
     private readonly usersRepository: Repository<UserEntity>,
@@ -929,35 +932,26 @@ export class UsersService {
 
     console.timeEnd('⏱️ 1. query user');
 
-    if (!authUser) {
-      throw new BadRequestException(
-        await this.i18n.translate('user.user_not_found', lang),
-      );
-    }
-
-    if (authUser.deleted) {
-      throw new BadRequestException(
-        await this.i18n.translate('user.account_deleted', lang),
-      );
-    }
-
-    // 🚫 Compte désactivé (isActive = false) : message DISTINCT de la suppression.
-    if (authUser.isActive === false) {
-      throw new ForbiddenException(
-        await this.i18n.translate('user.account_disabled', lang),
-      );
-    }
+    // 🛡️ 29/12/2026 : même réponse (et même durée) que le compte existe ou non, que le mot de passe soit faux
+    //    ou que le compte soit supprimé → un attaquant ne peut plus savoir quelles adresses ont un compte.
+    const invalidCredentials = async () =>
+      new BadRequestException(await this.i18n.translate('user.invalid_credentials', lang));
 
     console.time('⏱️ 2. bcrypt');
     const isPasswordValid = await bcrypt.compare(
-      userSignInDto.password,
-      authUser.password,
+      String(userSignInDto.password ?? ''),
+      authUser?.password || UsersService.DUMMY_HASH,
     );
     console.timeEnd('⏱️ 2. bcrypt');
 
-    if (!isPasswordValid) {
-      throw new BadRequestException(
-        await this.i18n.translate('user.password_incorrect', lang),
+    if (!authUser || !authUser.password || authUser.deleted || !isPasswordValid) {
+      throw await invalidCredentials();
+    }
+
+    // 🚫 Compte désactivé : annoncé seulement à qui connaît déjà le bon mot de passe
+    if (authUser.isActive === false) {
+      throw new ForbiddenException(
+        await this.i18n.translate('user.account_disabled', lang),
       );
     }
 
@@ -3271,7 +3265,11 @@ export class UsersService {
         ...(phoneVariants.length ? [{ phone: In(phoneVariants) }] : [{ phone: email }]),
       ],
     });
-    if (!user) throw new BadRequestException(await this.i18n.translate('user.user_not_found', lang));
+    // 🛡️ 29/12/2026 : même réponse que le compte existe ou non (pas de découverte des adresses inscrites)
+    if (!user) {
+      await new Promise((r) => setTimeout(r, 300 + Math.floor(Math.random() * 500)));
+      return { message: await this.i18n.translate('user.reset_otp_sent_success', lang) };
+    }
 
     const otpCode = generateOtpCode();
     const otp = this.otpRepository.create({

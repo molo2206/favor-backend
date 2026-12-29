@@ -214,5 +214,6 @@
   "user.session_reason.LIMIT_EXCEEDED": "Trop de sessions ouvertes",
   "user.session_reason.EXPIRED": "Expirée",
   "user.otp_sent_email_sms": "Un code OTP a été envoyé à votre e-mail et par SMS.",
-  "user.welcome_sms_body": "Bienvenue sur Favor Help {{name}} ! Votre compte est créé. Votre code de parrainage : {{referralCode}}"
+  "user.welcome_sms_body": "Bienvenue sur Favor Help {{name}} ! Votre compte est créé. Votre code de parrainage : {{referralCode}}",
+  "user.invalid_credentials": "E-mail, téléphone ou mot de passe incorrect."
 }

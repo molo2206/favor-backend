@@ -69,6 +69,8 @@ export const SETTINGS_CATALOG: Record<string, SettingCatalogEntry> = {
   APNS_VOIP_KEY_PATH: { category: 'notifications', type: 'string', secret: false, restart: true, description: '' },
   APNS_VOIP_TOPIC: { category: 'notifications', type: 'string', secret: false, restart: true, description: '' },
   APNS_VOIP_TOPICS: { category: 'notifications', type: 'string', secret: false, restart: true, description: 'Appels VoIP vers PLUSIEURS applications iOS (même clé .p8) : plateforme de l\'appareil = sujet VoIP ex. driver=com.favorgroup.favordriver.voip,ios=com.favorgroup.<appli_livreur>.voip' },
+  CORS_ALLOWED_ORIGINS: { category: 'security', type: 'multiline', secret: false, restart: false, description: 'Sites web autorisés à appeler l\'API, séparés par des virgules (ex. https://www.favorhelp.com,http://localhost:3001 ; *.vercel.app accepté). Sans valeur : liste par défaut.' },
+  CORS_MODE: { category: 'security', type: 'string', secret: false, restart: false, description: 'enforce (défaut) : site hors liste refusé (403) ; off : tout site accepté.' },
   APP_URL: { category: 'storage', type: 'url', secret: false, restart: false, description: '' },
   ASSIGNMENT_DEFAULT_RIGHTS: { category: 'backoffice', type: 'string', secret: false, restart: false, description: '' },
   AUDIT_AUTO_MUTATIONS: { category: 'security', type: 'boolean', secret: false, restart: false, description: 'Journaliser automatiquement toutes les créations / modifications / suppressions (POST, PUT, PATCH, DELETE)' },

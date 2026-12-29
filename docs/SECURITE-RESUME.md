@@ -188,3 +188,10 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - 2FA exigée aussi sur : company/invitations (sauf lien, page, « mes invitations »), company/collaborators, company/admin,
   work-schedules (sauf me / check), pickup-tariffs (écriture), delivery/pickups/:id/assign|deliverers, delivery/pickups/assigned,
   delivery/orders/:id/assign. `BACKOFFICE_2FA_EXTRA_OFF=true` les désactive.
+
+## 15. Comptabilité saisie par le comptable seulement (29/12/2026)
+- Plus aucune écriture automatique : le passage toutes les 5 minutes et `POST backoffice/accounting/sync` sont arrêtés
+  (`ACCOUNTING_AUTO_POSTING=true` les réactiverait, déconseillé). Les écritures automatiques déjà passées restent dans les livres.
+- Saisie libre : `POST entries` (brouillon, ou `validate: true`), `PATCH entries/:id` et `DELETE entries/:id` (brouillon),
+  `POST entries/:id/validate`, `POST entries/:id/reverse { reason }` (contre-passation).
+- Accès : inchangés (droits ACCOUNTING donnés dans le back-office Favor Group, comme avant).

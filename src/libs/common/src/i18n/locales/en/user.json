@@ -214,5 +214,6 @@
   "user.session_reason.LIMIT_EXCEEDED": "Too many open sessions",
   "user.session_reason.EXPIRED": "Expired",
   "user.otp_sent_email_sms": "An OTP code has been sent to your email and by SMS.",
-  "user.welcome_sms_body": "Welcome to Favor Help {{name}}! Your account has been created. Your referral code: {{referralCode}}"
+  "user.welcome_sms_body": "Welcome to Favor Help {{name}}! Your account has been created. Your referral code: {{referralCode}}",
+  "user.invalid_credentials": "Incorrect e-mail, phone or password."
 }
