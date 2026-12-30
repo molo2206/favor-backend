@@ -252,3 +252,9 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - `WHATSAPP_TRACKING_WHATSAPP=off` désactive. `WHATSAPP_TRACKING_STATUSES` : statuts ou types d'étape (vide = tous, comme le SMS).
 - Respecte `whatsappEnabled` du client ; indépendant du quota SMS. Échec Meta → journal `[LTA] WhatsApp de suivi refusé`.
 - 21:10 : texte du SMS / WhatsApp de suivi corrigé (5 langues) : « Suivi du colis {{trackingNumber}} : {{status}}. … » (avant : « Votre colis … est a quitté … »).
+
+## 24. Produits filtrés par la ville de la branche (31/12/2026 00:40)
+
+- GET /products : un ADMIN (ou tout membre) ne voit que les produits des entreprises de la ville de sa branche active, même avec la permission « gérer ».
+- Voient tout : SUPER_ADMIN et les membres transversaux (`user_has_company.isCrossBranch = 1`).
+- Sans branche active, ou branche sans ville : refus avec message.

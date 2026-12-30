@@ -2037,24 +2037,21 @@ export class ProductService {
     // ============================================================
     // 🏢 FILTRE PAR BRANCHE — MÊME LOGIQUE QUE LES COMMANDES :
     //    1) SUPER_ADMIN            → voit TOUT (aucun filtre)
-    //    2) permission « gérer »   → voit TOUT (aucun filtre)
+    //    2) membre transversal     → voit TOUT (user_has_company.isCrossBranch = 1)
     //    3) pas de branche active  → erreur (bloqué), comme pour les commandes
     //    4) sinon                  → uniquement les produits des entreprises
     //                                de LA VILLE de sa branche active
     // ============================================================
+    // 31/12/2026 : la permission « gérer » ne lève PLUS le filtre (un ADMIN avec « gérer » voyait
+    //    les produits de toutes les villes). Seuls voient tout : SUPER_ADMIN et les membres
+    //    « transversaux » (user_has_company.isCrossBranch = 1 sur l'entreprise active).
     const isSuperAdmin = currentUser.role === UserRole.SUPER_ADMIN;
-    const requiredResource = this.permissionHelper.getResourceByCompanyType(
-      activeCompany.typeCompany,
-    );
-    const hasManagePermission = await this.permissionHelper.hasManageOnResource(
-      currentUser,
-      requiredResource,
-    );
+    const isCrossBranch = !!(currentUser as any).isCrossBranch;
 
     if (isSuperAdmin) {
       // ✅ SUPER_ADMIN : pas de filtre
-    } else if (hasManagePermission) {
-      // ✅ Permission « gérer » : pas de filtre (responsable global)
+    } else if (isCrossBranch) {
+      // ✅ Membre transversal (toutes branches) : pas de filtre
     } else if (!currentUser.activeBranchId) {
       // ⛔ Aucun contexte de branche : on bloque, comme pour les commandes
       throw new BadRequestException(
