@@ -21,7 +21,7 @@
   "lta.push_shipment_title": "Actualización de paquete {{trackingNumber}}",
   "lta.push_shipment_body": "Su paquete {{trackingNumber}} {{status}}",
   "lta.email_shipment_subject": "Actualización de su paquete {{trackingNumber}} - FavorHelp",
-  "lta.sms_shipment_body": "Su paquete {{trackingNumber}} está {{status}}. Siga en la app FavorHelp. ¿Necesita ayuda? +243976902276",
+  "lta.sms_shipment_body": "Seguimiento del paquete {{trackingNumber}}: {{status}}. Sígalo en la app FavorHelp. ¿Necesita ayuda? +243976902276",
   "lta.sms_shipment_direct": "Paquete {{trackingNumber}} {{status}} el {{time}}. Descargue FavorHelp. Soporte: +243976902276",
   "lta.not_found_id": "LTA con ID \"{{id}}\" no encontrado",
   "lta.access_denied": "No tiene acceso a este LTA",

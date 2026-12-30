@@ -21,7 +21,7 @@
   "lta.push_shipment_title": "Sasisho la mfuko {{trackingNumber}}",
   "lta.push_shipment_body": "Mfuko wako {{trackingNumber}} {{status}}",
   "lta.email_shipment_subject": "Sasisho la mfuko wako {{trackingNumber}} - FavorHelp",
-  "lta.sms_shipment_body": "Mfuko wako {{trackingNumber}} ni {{status}}. Fuata kwenye app ya FavorHelp. Unahitaji msaada? +243976902276",
+  "lta.sms_shipment_body": "Taarifa ya mzigo {{trackingNumber}}: {{status}}. Fuatilia kwenye app ya FavorHelp. Unahitaji msaada? +243976902276",
   "lta.sms_shipment_direct": "Mfuko {{trackingNumber}} {{status}} tarehe {{time}}. Pakua FavorHelp. Msaada: +243976902276",
   "lta.not_found_id": "LTA yenye kitambulisho \"{{id}}\" haipatikani",
   "lta.access_denied": "Huna ruhusa ya kufikia LTA hii",

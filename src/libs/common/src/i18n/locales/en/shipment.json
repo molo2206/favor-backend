@@ -21,7 +21,7 @@
   "lta.push_shipment_title": "Parcel update {{trackingNumber}}",
   "lta.push_shipment_body": "Your parcel {{trackingNumber}} {{status}}",
   "lta.email_shipment_subject": "Your parcel {{trackingNumber}} update - FavorHelp",
-  "lta.sms_shipment_body": "Your parcel {{trackingNumber}} is {{status}}. Track it on the FavorHelp app. Need help? +243976902276",
+  "lta.sms_shipment_body": "Parcel {{trackingNumber}} update: {{status}}. Track it on the FavorHelp app. Need help? +243976902276",
   "lta.sms_shipment_direct": "Parcel {{trackingNumber}} {{status}} on {{time}}. Download FavorHelp. Support: +243976902276",
   "lta.not_found_id": "LTA with ID \"{{id}}\" not found",
   "lta.access_denied": "You do not have access to this LTA",

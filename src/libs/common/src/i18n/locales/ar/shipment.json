@@ -21,7 +21,7 @@
   "lta.push_shipment_title": "تحديث الطرد {{trackingNumber}}",
   "lta.push_shipment_body": "طردك {{trackingNumber}} {{status}}",
   "lta.email_shipment_subject": "تحديث طردك {{trackingNumber}} - FavorHelp",
-  "lta.sms_shipment_body": "طردك {{trackingNumber}} {{status}}. تتبعه على تطبيق FavorHelp. بحاجة لمساعدة؟ +243976902276",
+  "lta.sms_shipment_body": "تتبع الطرد {{trackingNumber}}: {{status}}. تتبعه على تطبيق FavorHelp. بحاجة لمساعدة؟ +243976902276",
   "lta.sms_shipment_direct": "الطرد {{trackingNumber}} {{status}} في {{time}}. حمّل FavorHelp. الدعم: +243976902276",
   "lta.not_found_id": "لم يتم العثور على LTA بالمعرف \"{{id}}\"",
   "lta.access_denied": "ليس لديك حق الوصول إلى LTA هذا",

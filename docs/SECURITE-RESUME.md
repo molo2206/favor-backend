@@ -251,3 +251,4 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Option : `WHATSAPP_SHIPMENT_STATUS_TEMPLATE=shipment_status` (template dédié, {{1}} = colis, {{2}} = statut) remplace `notif`.
 - `WHATSAPP_TRACKING_WHATSAPP=off` désactive. `WHATSAPP_TRACKING_STATUSES` : statuts ou types d'étape (vide = tous, comme le SMS).
 - Respecte `whatsappEnabled` du client ; indépendant du quota SMS. Échec Meta → journal `[LTA] WhatsApp de suivi refusé`.
+- 21:10 : texte du SMS / WhatsApp de suivi corrigé (5 langues) : « Suivi du colis {{trackingNumber}} : {{status}}. … » (avant : « Votre colis … est a quitté … »).
