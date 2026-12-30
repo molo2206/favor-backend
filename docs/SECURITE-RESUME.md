@@ -230,3 +230,9 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - L'entreprise active et les jetons de notification gardent la valeur envoyée par l'application.
 - Inchangé : navigateurs (Origin + Mozilla), comptes ADMIN/SUPER_ADMIN, routes du back-office et sensibles (2FA par route).
 - `NATIVE_APP_PLATFORM_FIX=off` désactive la correction. À retirer quand l'application enverra `x-platform: mobile`.
+
+## 21. Routes sensibles sans 2FA sur les applications mobiles (30/12/2026 14:15)
+
+- Sur `x-platform` mobile, seller, driver (`MOBILE_APP_PLATFORMS`), les routes sensibles (company/collaborators, company/invitations, work-schedules, pickup-tariffs, affectations…) passent sans 2FA pour TOUS les comptes, ADMIN et SUPER_ADMIN compris (décision du propriétaire).
+- Les routes du back-office (backoffice, hr, payroll, commercial, positions, service-client, agency, ticketing, transfers, message-logs, ads/admin, security, audit) gardent la 2FA pour les ADMIN et les membres d'entreprise.
+- Risque accepté : un mot de passe ADMIN volé suffit, via x-platform seller, pour gérer collaborateurs et invitations. Chaque passage d'un ADMIN / SUPER_ADMIN est écrit au journal PM2 : `[MOBILE-SENSIBLE]`.

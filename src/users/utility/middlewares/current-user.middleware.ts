@@ -95,6 +95,22 @@ export class CurrentUserMiddleware implements NestMiddleware {
     { re: /^delivery\/pickups\/assigned\/?$/ },
     { re: /^delivery\/orders\/[^/]+\/assign\/?$/ },
   ];
+  /**
+   * 📱 Applications mobiles (MOBILE_APP_PLATFORMS, défaut « mobile,seller,driver ») : les routes SENSIBLES
+   *    (collaborateurs, invitations, horaires, affectations…) passent sans 2FA pour TOUS les comptes,
+   *    ADMIN et SUPER_ADMIN compris (décision du 30/12/2026). Les routes du back-office (RH, paie,
+   *    comptabilité, sécurité, audit…) gardent la 2FA.
+   */
+  static isMobileAppPlatform(platform: string | null | undefined): boolean {
+    const p = String(platform ?? '').trim().toLowerCase();
+    if (!p) return false;
+    return String(process.env.MOBILE_APP_PLATFORMS ?? 'mobile,seller,driver')
+      .split(',')
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean)
+      .includes(p);
+  }
+
   static isSensitiveRoute(path: string, method: string): boolean {
     if (String(process.env.BACKOFFICE_2FA_EXTRA_OFF ?? '').toLowerCase() === 'true') return false;
     const p = path.replace(/^\/api\/v\d+\//, '').replace(/^\/+/, '');
@@ -236,7 +252,8 @@ export class CurrentUserMiddleware implements NestMiddleware {
         //    x-platform: mobile, ces routes exigent la 2FA. Les applications mobiles gardent leurs autres routes.
         if (
           this.twoFactor.mode === 'required' &&
-          (CurrentUserMiddleware.isBackOfficeRoute(reqPathMfa) || CurrentUserMiddleware.isSensitiveRoute(reqPathMfa, req.method)) &&
+          (CurrentUserMiddleware.isBackOfficeRoute(reqPathMfa) ||
+            (!CurrentUserMiddleware.isMobileAppPlatform(reqPlatform) && CurrentUserMiddleware.isSensitiveRoute(reqPathMfa, req.method))) &&
           !CurrentUserMiddleware.BO_CUSTOMER_ROUTES.some((r) => r.re.test(reqPathMfa) && r.methods.includes(String(req.method).toUpperCase())) &&
           (this.twoFactor.isProtectedRole(role) || (await this.isCompanyMember(payload.id)))
         ) {
@@ -245,6 +262,15 @@ export class CurrentUserMiddleware implements NestMiddleware {
             code: 'TWO_FACTOR_REQUIRED',
             message: 'Reconnectez-vous : le back-office exige la double authentification.',
           });
+        }
+        // 📒 Trace : compte ADMIN / SUPER_ADMIN sur une route sensible depuis une application mobile, sans 2FA
+        if (
+          this.twoFactor.isProtectedRole(role) &&
+          CurrentUserMiddleware.isMobileAppPlatform(reqPlatform) &&
+          CurrentUserMiddleware.isSensitiveRoute(reqPathMfa, req.method)
+        ) {
+          const ip = String(req.headers['x-real-ip'] ?? req.ip ?? '');
+          console.warn(`[MOBILE-SENSIBLE] ${role} ${(payload as any).email ?? payload.id} sans 2FA, x-platform=${reqPlatform}, ip=${ip}, ${req.method} ${reqPathMfa}`);
         }
         if (this.twoFactor.platformNeedsMfa(reqPlatform)) {
           return res.status(401).json({
