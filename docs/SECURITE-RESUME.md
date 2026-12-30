@@ -222,3 +222,11 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - `ORIGIN_STRICT_MODE=block` : une requête SANS Origin qui se présente comme un site web (`x-platform` admin, group ou web) reçoit 403 `ORIGIN_REQUIRED` (ex. front local qui appelle l'API depuis son serveur). `warn` : journal `[ORIGIN-STRICT]` seulement.
 - Toujours acceptés : applications mobiles (x-platform mobile, seller… ou absent), `ORIGIN_STRICT_EXCLUDE_PATHS` (défaut pawapay/callback, fpay/link-user), `ORIGIN_STRICT_ALLOW_IPS` (défaut 127.0.0.1).
 - Un front web rendu côté serveur (Next.js SSR/server actions) qui appelle l'API sans Origin sera refusé : il doit appeler l'API depuis le navigateur.
+
+## 20. Application cliente qui envoie x-platform « admin » (30/12/2026 05:40)
+
+- Constat : l'application cliente Favor Help (Android okhttp, iPhone « favor_help/37 ») envoie `x-platform: admin`. Effets : demande de 2FA du back-office à la connexion des clients, refus Google / Apple sans jeton, refus ORIGIN_STRICT. 60 sessions « admin » de clients jusqu'au 28/12 12:52, plus aucune ensuite.
+- Correction (security/native-app.util.ts) : requête SANS Origin, User-Agent d'application native (`NATIVE_APP_UA_REGEX`, défaut okhttp|CFNetwork|Dalvik|Dart/|favor_help), x-platform admin (`NATIVE_APP_PLATFORMS`, défaut admin), compte non ADMIN/SUPER_ADMIN → traitée comme `mobile`. L'application mobile Group (x-platform group) n'est PAS convertie : elle passe par `ADMIN_2FA_PAUSED_PLATFORMS=group` ; ORIGIN_STRICT ne la bloque pas (User-Agent natif) (connexion, Google/Apple, middleware, ORIGIN_STRICT).
+- L'entreprise active et les jetons de notification gardent la valeur envoyée par l'application.
+- Inchangé : navigateurs (Origin + Mozilla), comptes ADMIN/SUPER_ADMIN, routes du back-office et sensibles (2FA par route).
+- `NATIVE_APP_PLATFORM_FIX=off` désactive la correction. À retirer quand l'application enverra `x-platform: mobile`.

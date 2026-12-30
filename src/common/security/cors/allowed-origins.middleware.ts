@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { isNativeAppRequest } from '../../../security/native-app.util';
 
 /**
  * 🛡️ Sites web autorisés à appeler l'API (CORS), gérés DANS l'application — 29/12/2026.
@@ -94,6 +95,8 @@ function noOriginViolation(req: Request): boolean {
   const raw = req.headers['x-platform'] || req.headers['platform'] || req.headers['x-platform-type'];
   const platform = String(Array.isArray(raw) ? raw[0] : raw || '').trim().toLowerCase();
   if (!platform || !csv('ORIGIN_STRICT_WEB_PLATFORMS', 'admin,group,web').includes(platform)) return false;
+  // 📱 Application native (okhttp, CFNetwork…) qui annonce admin / group : ce n'est pas un site web
+  if (isNativeAppRequest(req)) return false;
 
   const path = String(req.originalUrl || req.url || '').split('?')[0].toLowerCase();
   const excluded = csv('ORIGIN_STRICT_EXCLUDE_PATHS', '/api/v1/pawapay/callback,/api/v1/fpay/link-user');

@@ -1,3 +1,4 @@
+import { nativeConvertedPlatforms } from 'src/security/native-app.util';
 import { verifyGoogleIdToken, verifyAppleIdentityToken, socialTokenMode } from 'src/security/social-token-verifier';
 ﻿/* eslint-disable prefer-const */
 import { ConfigService } from '@nestjs/config';
@@ -913,7 +914,11 @@ export class UsersService {
     lang: string = 'fr',
   ): Promise<any> {
     console.log('🔍 Langue reçue dans signin :', lang);
-    const { fcmToken, platform } = userSignInDto;
+    const { fcmToken } = userSignInDto;
+    // headerPlatform : valeur envoyée par l'application (entreprise active, notifications) ;
+    // platform : valeur retenue pour la sécurité et le jeton (voir native-app.util.ts)
+    const headerPlatform = userSignInDto.platform;
+    let platform = userSignInDto.platform;
 
     // ============================================================
     // ⏱️ TIMERS DEBUG (à retirer en prod si nécessaire)
@@ -966,6 +971,14 @@ export class UsersService {
       throw new ForbiddenException(
         await this.i18n.translate('user.account_disabled', lang),
       );
+    }
+
+    // 📱 Application native qui annonce « admin » (ex. appli cliente Favor Help) : connexion mobile,
+    //    sauf pour un compte ADMIN / SUPER_ADMIN (voir security/native-app.util.ts)
+    if ((userSignInDto as any).nativeApp && nativeConvertedPlatforms().includes(String(platform ?? '').toLowerCase())
+      && !['ADMIN', 'SUPER_ADMIN'].includes(String((authUser as any)?.role ?? '').toUpperCase())) {
+      platform = 'mobile' as any;
+      userSignInDto.platform = 'mobile';
     }
 
     // 🛡️ Back-office (x-platform group / admin) : pas d'adresse jetable + double authentification (ADMIN_2FA_MODE=required)
@@ -1054,7 +1067,7 @@ export class UsersService {
     // ✅ SÉLECTION DE L'ENTREPRISE ACTIVE SELON x-platform
     //    admin → FavorHelp | group → FavorGroup
     // ============================================================
-    await this.applyActiveCompanyByPlatform(user, platform);
+    await this.applyActiveCompanyByPlatform(user, headerPlatform as any);
 
     // ============================================================
     // ✅ JWT : parallélisation
@@ -1071,7 +1084,7 @@ export class UsersService {
     // ============================================================
     // ✅ FCM token : en ARRIÈRE-PLAN (non bloquant)
     // ============================================================
-    if (fcmToken && platform) {
+    if (fcmToken && headerPlatform) {
       this.deviceTokenRepo
         .findOne({ where: { token: fcmToken } })
         .then(async (existingToken): Promise<void> => {
@@ -1080,7 +1093,7 @@ export class UsersService {
               { token: fcmToken },
               {
                 userId: user.id,
-                platform,
+                platform: headerPlatform as any,
                 updatedAt: new Date(),
               },
             );
@@ -1091,7 +1104,7 @@ export class UsersService {
             this.deviceTokenRepo.create({
               token: fcmToken,
               userId: user.id,
-              platform,
+              platform: headerPlatform as any,
             }),
           );
         })

@@ -1,3 +1,4 @@
+import { nativeAppPlatform } from 'src/security/native-app.util';
 import { AdminTwoFactorService } from 'src/security/admin-two-factor.service';
 // src/users/current-user.middleware.ts
 
@@ -220,7 +221,8 @@ export class CurrentUserMiddleware implements NestMiddleware {
       const tokenMfa = (payload as any).mfa === true;
       const reqPathMfa = String(req.originalUrl || req.url || '').split('?')[0];
       const reqPlatformRaw = req.headers['x-platform'] || req.headers['platform'] || req.headers['x-platform-type'];
-      const reqPlatform = String(Array.isArray(reqPlatformRaw) ? reqPlatformRaw[0] : reqPlatformRaw || '').toLowerCase().trim();
+      // 📱 Application native qui annonce « admin » / « group » : traitée comme mobile (hors comptes ADMIN)
+      const reqPlatform = nativeAppPlatform(String(Array.isArray(reqPlatformRaw) ? reqPlatformRaw[0] : reqPlatformRaw || '').toLowerCase().trim(), req, role);
       // ⏸️ Pause temporaire (ADMIN_2FA_PAUSED_PLATFORMS) : jeton obtenu sur l'application en pause ET utilisé par elle
       const mfaPaused =
         !!this.twoFactor && this.twoFactor.isPausedPlatform((payload as any).plt) && this.twoFactor.isPausedPlatform(reqPlatform);

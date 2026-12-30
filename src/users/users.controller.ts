@@ -1,3 +1,4 @@
+import { isNativeAppRequest, nativeAppPlatform } from 'src/security/native-app.util';
 import { AdminOrCompanyPermissionGuard, AllowCompanyPermission } from 'src/users/utility/guards/admin-or-company-permission.guard';
 import {
   Controller,
@@ -195,7 +196,7 @@ export class UsersController {
     this.throttle.assertAllowed('signin', ip, loginUserDto?.email, lang);
     try {
       const res = await this.usersService.signin(
-        { ...loginUserDto, platform, ip }, // ✅ platform = header uniquement
+        { ...loginUserDto, platform, ip, nativeApp: isNativeAppRequest(req) } as any, // ✅ platform = header uniquement
         lang,
       );
       this.throttle.success('signin', loginUserDto?.email);
@@ -215,7 +216,7 @@ export class UsersController {
   ) {
     const lang = this.extractLanguage(req);
     return this.usersService.googleLoginByClientData(
-      { ...dto, platform },
+      { ...dto, platform: nativeAppPlatform(platform, req) as any },
       lang,
     );
   }
@@ -228,7 +229,7 @@ export class UsersController {
     @Req() req: Request,
   ) {
     const lang = this.extractLanguage(req);
-    return this.usersService.appleLogin({ ...dto, platform }, lang);
+    return this.usersService.appleLogin({ ...dto, platform: nativeAppPlatform(platform, req) as any }, lang);
   }
 
   @Post('refresh-token')
