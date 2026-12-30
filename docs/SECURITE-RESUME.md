@@ -236,3 +236,9 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Sur `x-platform` mobile, seller, driver (`MOBILE_APP_PLATFORMS`), les routes sensibles (company/collaborators, company/invitations, work-schedules, pickup-tariffs, affectations…) passent sans 2FA pour TOUS les comptes, ADMIN et SUPER_ADMIN compris (décision du propriétaire).
 - Les routes du back-office (backoffice, hr, payroll, commercial, positions, service-client, agency, ticketing, transfers, message-logs, ads/admin, security, audit) gardent la 2FA pour les ADMIN et les membres d'entreprise.
 - Risque accepté : un mot de passe ADMIN volé suffit, via x-platform seller, pour gérer collaborateurs et invitations. Chaque passage d'un ADMIN / SUPER_ADMIN est écrit au journal PM2 : `[MOBILE-SENSIBLE]`.
+
+## 22. WhatsApp de création d'envoi pour tous les clients (30/12/2026 20:05)
+
+- Le WhatsApp « shipment_created » (lien de la facture) part maintenant aussi aux clients qui n'ont jamais ouvert l'application.
+- `WHATSAPP_SHIPMENT_REQUIRE_SESSION=true` remet l'ancienne règle.
+- Rappel : `SHIPMENT_TRACKING_URL` doit être rempli dans le `.env` (PROD : `https://www.favorhelp.com/livraison/i.`), sinon aucun WhatsApp ne part (note « Lien de facture non configuré »).

@@ -579,8 +579,8 @@ export class ShipmentService {
       }
 
       // ============================================================
-      // WhatsApp : template shipment_created avec le lien de la facture,
-      // uniquement si le propriétaire a déjà eu une session (il utilise l'appli).
+      // WhatsApp : template shipment_created avec le lien de la facture
+      // (aussi aux clients qui n'ont jamais ouvert l'appli, sauf WHATSAPP_SHIPMENT_REQUIRE_SESSION=true).
       // ============================================================
       void this.sendShipmentCreatedWhatsApp(shipment, currentUser).catch(() => undefined);
 
@@ -636,7 +636,8 @@ export class ShipmentService {
 
   /**
    * 📲 WhatsApp de création d'un shipment via le TEMPLATE approuvé (pas de texte libre).
-   *  - Envoyé seulement si le propriétaire a déjà eu une session et si le lien est configuré.
+   *  - Envoyé dès que le lien est configuré, même si le client n'a jamais ouvert l'application
+   *    (WHATSAPP_SHIPMENT_REQUIRE_SESSION=true : seulement les clients qui ont déjà eu une session).
    *  - Template : ligne SHIPMENT_CREATED de whatsapp_templates (nom, langue, actif, bouton),
    *    sinon .env WHATSAPP_SHIPMENT_CREATED_TEMPLATE (défaut shipment_created) / _LANG (défaut fr).
    *  - Variables, dans l'ordre du template Meta (.env, séparées par des virgules) :
@@ -657,7 +658,12 @@ export class ShipmentService {
 
       const link = this.buildShipmentInvoiceLink(shipment.id);
       if (!link) return await notSent('Lien de facture non configuré (SHIPMENT_TRACKING_URL)');
-      if (!(await this.userHasEverHadSession(owner.id))) {
+      // 30/12/2026 : envoyé même si le client n'a jamais ouvert l'application (décision du propriétaire).
+      //    WHATSAPP_SHIPMENT_REQUIRE_SESSION=true remet l'ancienne règle (seulement les clients déjà connectés).
+      if (
+        String(process.env.WHATSAPP_SHIPMENT_REQUIRE_SESSION ?? 'false').trim().toLowerCase() === 'true' &&
+        !(await this.userHasEverHadSession(owner.id))
+      ) {
         return await notSent("Client sans session : n'utilise pas encore l'application");
       }
 
