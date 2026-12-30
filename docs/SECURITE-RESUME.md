@@ -242,3 +242,12 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - Le WhatsApp « shipment_created » (lien de la facture) part maintenant aussi aux clients qui n'ont jamais ouvert l'application.
 - `WHATSAPP_SHIPMENT_REQUIRE_SESSION=true` remet l'ancienne règle.
 - Rappel : `SHIPMENT_TRACKING_URL` doit être rempli dans le `.env` (PROD : `https://www.favorhelp.com/livraison/i.`), sinon aucun WhatsApp ne part (note « Lien de facture non configuré »).
+
+## 23. WhatsApp de suivi des colis par template (30/12/2026 20:45)
+
+- Le WhatsApp de suivi part par le template générique `notif` (`WHATSAPP_NOTIF_TEMPLATE`), {{1}} = texte du SMS de suivi :
+  « Votre colis … est …. Suivez-le sur l'app FavorHelp. Besoin d'aide ? +243976902276 ». Actif par défaut dès que `WHATSAPP_NOTIF_TEMPLATE` est défini.
+- Le relais texte libre du SMS est coupé pour le suivi (pas de doublon).
+- Option : `WHATSAPP_SHIPMENT_STATUS_TEMPLATE=shipment_status` (template dédié, {{1}} = colis, {{2}} = statut) remplace `notif`.
+- `WHATSAPP_TRACKING_WHATSAPP=off` désactive. `WHATSAPP_TRACKING_STATUSES` : statuts ou types d'étape (vide = tous, comme le SMS).
+- Respecte `whatsappEnabled` du client ; indépendant du quota SMS. Échec Meta → journal `[LTA] WhatsApp de suivi refusé`.

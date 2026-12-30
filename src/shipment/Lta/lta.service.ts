@@ -38,6 +38,8 @@ import { SmsCategory } from 'src/users/utility/sms/entity/sms-recharge.entity';
 import { OperationEntity } from 'src/operation/entity/operation.entity';
 import { UserHasCompanyEntity } from 'src/user_has_company/entities/user_has_company.entity';
 import { NotificationType } from 'src/notification/type/notification.type';
+import { WhatsAppService } from 'src/notification/whatsapp/whatsapp.service';
+import { WhatsAppTemplateService } from 'src/notification/whatsapp/whatsapp-template.service';
 import { NotificationsService } from 'src/notification/notifications.service';
 import { PushNotificationHelper } from 'src/users/utility/helpers/push-notification.helper';
 import { NotificationHelper } from 'src/notification/utils/notification.helper';
@@ -84,7 +86,65 @@ export class LtaService {
     private readonly transactionRepository: Repository<CompanyTransactionEntity>,
     private readonly i18n: I18nService,
     private readonly permissionHelper: PermissionHelper,
+    private readonly whatsapp: WhatsAppService, // 📲 module global
+    private readonly whatsappTemplates: WhatsAppTemplateService, // 📲 module global
   ) { }
+
+  /**
+   * 📲 WhatsApp de suivi par TEMPLATE approuvé, même texte que le SMS (30/12/2026).
+   *   Par défaut : template générique WHATSAPP_NOTIF_TEMPLATE (« notif »), {{1}} = texte du SMS :
+   *     « Votre colis … est …. Suivez-le sur l'app FavorHelp. Besoin d'aide ? +243976902276 »
+   *   Si WHATSAPP_SHIPMENT_STATUS_TEMPLATE est défini (ex. shipment_status, 2 variables :
+   *   {{1}} = colis, {{2}} = statut), ce template dédié est utilisé à la place.
+   *   WHATSAPP_TRACKING_WHATSAPP=off : désactivé (ancien relais texte libre du SMS).
+   *   La ligne SHIPMENT_STATUS de whatsapp_templates désactivée par l'admin coupe aussi l'envoi.
+   *   WHATSAPP_TRACKING_STATUSES : statuts / types d'étape qui déclenchent le WhatsApp
+   *     (ex. ARRIVED_DESTINATION,DELIVERED) ; vide = tous, comme le SMS.
+   */
+  private trackingWhatsAppTemplate(): { kind: 'notif' | 'dedicated'; name: string; lang: string } | null {
+    if (String(process.env.WHATSAPP_TRACKING_WHATSAPP ?? 'on').trim().toLowerCase() === 'off') return null;
+    if (!this.whatsapp.isEnabled()) return null;
+    const cfg = this.whatsappTemplates.getConfig('SHIPMENT_STATUS');
+    if (cfg && !cfg.enabled) return null;
+    const dedicated = String(process.env.WHATSAPP_SHIPMENT_STATUS_TEMPLATE ?? '').trim();
+    if (dedicated) return { kind: 'dedicated', name: dedicated, lang: process.env.WHATSAPP_SHIPMENT_STATUS_LANG || 'fr' };
+    const notif = String(process.env.WHATSAPP_NOTIF_TEMPLATE ?? '').trim();
+    if (notif) return { kind: 'notif', name: notif, lang: process.env.WHATSAPP_NOTIF_TEMPLATE_LANG || 'fr' };
+    return null;
+  }
+
+  private trackingStatusAllowed(shipment: Shipment, tracking: { type: string }): boolean {
+    const list = String(process.env.WHATSAPP_TRACKING_STATUSES ?? '')
+      .split(',')
+      .map((x) => x.trim().toUpperCase())
+      .filter(Boolean);
+    if (!list.length) return true;
+    return [shipment?.status, tracking?.type].some((v) => v && list.includes(String(v).toUpperCase()));
+  }
+
+  private async sendTrackingWhatsApp(
+    tpl: { kind: 'notif' | 'dedicated'; name: string; lang: string },
+    phone: string,
+    userId: string,
+    trackingNumber: string,
+    statusText: string,
+    smsText: string,
+  ): Promise<void> {
+    try {
+      const rows = await this.ltaRepository.manager.query('SELECT whatsappEnabled FROM users WHERE id = ? LIMIT 1', [userId]);
+      if (Array.isArray(rows) && rows[0] && Number(rows[0].whatsappEnabled) === 0) return; // le client a désactivé WhatsApp
+      const clean = (v: any) => String(v ?? '').replace(/\s+/g, ' ').trim();
+      const ok =
+        tpl.kind === 'notif'
+          ? await this.whatsapp.sendNotification(phone, clean(smsText)) // {{1}} = texte du SMS
+          : await this.whatsapp.sendTemplate(phone, tpl.name, tpl.lang, [
+              { type: 'body', parameters: [{ type: 'text', text: clean(trackingNumber) }, { type: 'text', text: clean(statusText) }] },
+            ]);
+      if (!ok) console.warn(`[LTA] WhatsApp de suivi refusé par Meta (« ${tpl.name} », colis ${trackingNumber})`);
+    } catch (err: any) {
+      console.warn(`[LTA] WhatsApp de suivi non envoyé (colis ${trackingNumber}) : ${err?.message ?? err}`);
+    }
+  }
 
   private createSuccessResponse<T>(message: string, data?: T): ApiResponse<T> {
     return {
@@ -746,10 +806,18 @@ export class LtaService {
         notificationOptions.smsReferenceType = 'SHIPMENT_TRACKING';
       }
 
+      // 📲 WhatsApp de suivi par template (même texte que le SMS) : remplace le relais texte libre
+      const waTpl = hasPhone && this.trackingStatusAllowed(shipment, tracking) ? this.trackingWhatsAppTemplate() : null;
+      if (waTpl) notificationOptions.smsWhatsappText = false;
+
       // Envoyer la notification sans attendre la réponse
       await this.pushNotificationHelper.sendAll(notificationOptions).catch(err =>
         console.error('Erreur envoi push notification:', err)
       );
+
+      if (waTpl) {
+        void this.sendTrackingWhatsApp(waTpl, targetUser.phone, targetUser.id, shipment.trackingNumber, statusText, notificationOptions.smsBody);
+      }
 
       // Notification in-app (ne pas bloquer si erreur)
       await this.notificationHelper.sendNotification(
