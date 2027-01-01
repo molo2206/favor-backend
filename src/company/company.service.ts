@@ -2560,6 +2560,7 @@ export class CompanyService {
     branchId: string | null | undefined,
     permissions: AssignmentPermission[] | null,
     lang: string = 'fr',
+    opts?: { inviterIsSuperAdmin?: boolean },
   ) {
     const company = await this.companyRepository.findOne({ where: { id: companyId } });
     if (!company) {
@@ -2570,7 +2571,8 @@ export class CompanyService {
       company,
       branchId: branchId ?? undefined,
       permissions: permissions ?? null,
-      ceiling: 'owner',
+      // 👑 Invitation d'un SUPER_ADMIN : pas de plafond (les ressources manquantes sont ajoutées à l'entreprise)
+      ceiling: opts?.inviterIsSuperAdmin ? 'none' : 'owner',
       promoteToAdmin: false,
       setActiveCompany: 'always',
       lang,
@@ -2675,8 +2677,9 @@ export class CompanyService {
    */
   private async getAssignmentCeiling(
     companyId: string,
-    mode: 'company' | 'owner',
+    mode: 'company' | 'owner' | 'none',
   ): Promise<Map<string, AssignmentPermission> | null> {
+    if (mode === 'none') return null; // 👑 SUPER_ADMIN : droits appliqués tels quels
     if (mode === 'owner') {
       const owner = await this.userHasCompanyRepository.findOne({
         where: { company: { id: companyId }, isOwner: true },
@@ -2811,7 +2814,7 @@ export class CompanyService {
     company: CompanyEntity;
     branchId?: string | null;
     permissions?: AssignmentPermission[] | null;
-    ceiling: 'company' | 'owner';
+    ceiling: 'company' | 'owner' | 'none';
     isOwner?: boolean;
     role?: RoleUser | null;
     setActiveCompany?: 'always' | 'if-empty';

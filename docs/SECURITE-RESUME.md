@@ -278,3 +278,4 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 
 - Un SUPER_ADMIN peut maintenant être invité comme collaborateur d'une entreprise. Il doit accepter lui-même ; son rôle ne change pas.
 - Chaque invitation d'un SUPER_ADMIN lève une alerte WARNING `SUPER_ADMIN_INVITED` ; son acceptation passe `COMPANY_INVITATION_ACCEPTED` en WARNING.
+- 02:40 : une invitation envoyée par un SUPER_ADMIN applique les droits choisis tels quels (plafond « none ») ; les ressources manquantes sont ajoutées à l'entreprise. Une invitation envoyée par un propriétaire reste limitée à ses propres droits.

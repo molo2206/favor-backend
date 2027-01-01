@@ -117,7 +117,7 @@ export class CompanyInvitationsService {
   private async findByToken(token: string) {
     await this.expireOld();
     const [inv] = await this.dataSource.query(
-      'SELECT i.*, c.`companyName`, c.`logo` AS `companyLogo`, u.`fullName` AS `inviterName` ' +
+      'SELECT i.*, c.`companyName`, c.`logo` AS `companyLogo`, u.`fullName` AS `inviterName`, u.`role` AS `inviterRole` ' +
         'FROM `company_invitations` i JOIN `company` c ON c.`id` = i.`companyId` LEFT JOIN `users` u ON u.`id` = i.`invitedById` ' +
         'WHERE i.`tokenHash` = ? LIMIT 1',
       [this.hash(token)],
@@ -433,7 +433,11 @@ export class CompanyInvitationsService {
 
     let assignment: any;
     try {
-      assignment = await this.companies.assignFromInvitation(user, inv.companyId, inv.branchId, this.parse(inv.resources), lang);
+      // 👑 Invitation envoyée par un SUPER_ADMIN : les droits choisis sont appliqués tels quels
+      //    (et ajoutés à l'entreprise si besoin) ; sinon, pas plus que les droits du propriétaire
+      assignment = await this.companies.assignFromInvitation(user, inv.companyId, inv.branchId, this.parse(inv.resources), lang, {
+        inviterIsSuperAdmin: String(inv.inviterRole ?? '').toUpperCase() === UserRole.SUPER_ADMIN,
+      });
     } catch (e) {
       // Échec du rattachement : l'invitation redevient utilisable
       await this.dataSource.query("UPDATE `company_invitations` SET `status` = 'PENDING', `acceptedAt` = NULL, `acceptedUserId` = NULL WHERE `id` = ?", [inv.id]);

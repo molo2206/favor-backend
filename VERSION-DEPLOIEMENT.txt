@@ -1,3 +1,3 @@
-Favor Help backend — version 2027-01-01 02:10 (Kinshasa/Goma UTC+2)
+Favor Help backend — version 2027-01-01 02:40 (Kinshasa/Goma UTC+2)
 Contient : e-mails jetables refusés à toute inscription, comptabilité manuelle (plus d écritures automatiques, saisie libre), messages de connexion identiques (pas de découverte des comptes), droits d entreprise réparés, 2FA collaborateurs/ramassages, 2FA par route back-office, page d'invitation, LOGISTIQUE retiré, filtre VPN off par défaut, jetons Google/Apple vérifiés.
 Vérifier après build : grep -rl invitationPageHtml dist
