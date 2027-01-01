@@ -1,3 +1,6 @@
+import { OrderEditService } from './order-edit.service';
+import { OrderEditController } from './order-edit.controller';
+import { OrderEditHistoryEntity } from './entities/order-edit-history.entity';
 import { OrderExpeditionModule } from 'src/order-expedition/order-expedition.module';
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -73,6 +76,7 @@ import { OrderAvailabilityController } from './order-availability.controller';
       City,
       ReferralEntity,
       OrderDeliveryAssignment,   // ✅
+      OrderEditHistoryEntity,    // ✏️ historique des modifications de commande
     ]),
     forwardRef(() => NotificationsModule),   // ✅
     PawapayModule,
@@ -88,6 +92,7 @@ import { OrderAvailabilityController } from './order-availability.controller';
   ],
   providers: [
     OrderService,
+    OrderEditService,            // ✏️ modification d'une commande en attente
     OrderCallService, // ✅ nouvelle commande : notification Firebase sous forme d'appel
     OrderDeliveryService,        // 🔥 RENOMMÉ
     BranchDeliveryService,       // ✅ livreurs par branche (commandes restaurant)
@@ -102,6 +107,7 @@ import { OrderAvailabilityController } from './order-availability.controller';
   ],
   controllers: [
     OrderAvailabilityController, // ✅ avant OrderController : routes /orders/availability/*
+    OrderEditController,         // ✏️ /orders/:id/edit, /edit-by-manager, /edit-history
     OrderController,
     DeliveryController,
   ],

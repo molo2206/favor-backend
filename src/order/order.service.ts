@@ -1,3 +1,4 @@
+import { cleanCustomerNote } from './utils/customer-note.util';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { ListingType } from 'src/products/enum/listing-type.enum';
 import { NotificationIntelligenceService } from 'src/notification/notification-intelligence.service';
@@ -786,9 +787,16 @@ export class OrderService implements OnModuleInit {
       appliedFeeRate: isRestaurantAutoPaid ? (appliedFeeRate ?? 0) : 0,
       transactionFee: isRestaurantAutoPaid ? (transactionFee ?? 0) : 0,
       paid: paymentStatus === PaymentStatus.PAID,
+      customerNote: cleanCustomerNote(createOrderDto.customerNote), // 📝 note pour le restaurant / la boutique
     });
     await this.orderRepo.save(order);
     payState.orderSaved = true;
+    // 🍽️ Commande issue d'un jour du programme de repas : on relie le jour à la commande
+    if (createOrderDto.mealPlanDayId) {
+      await this.orderRepo.manager
+        .query('UPDATE meal_plan_days SET orderId = ?, status = ? WHERE id = ? AND userId = ?', [order.id, 'CONFIRMED', createOrderDto.mealPlanDayId, user.id])
+        .catch((e: any) => console.warn(`[MealPlan] Jour ${createOrderDto.mealPlanDayId} non relié : ${e?.message}`));
+    }
     // ✅ Paiement relié à la commande créée (et doublons éventuels signalés)
     if (payState.attemptId && paymentStatus === PaymentStatus.PAID) {
       await this.pawapayService.markAttemptUsed(payState.attemptId, order.id).catch(() => undefined);
@@ -816,6 +824,7 @@ export class OrderService implements OnModuleInit {
         variationLabel: selection?.variationLabel ?? null,
         attributesSnapshot: selection?.attributesSnapshot ?? null,
         availabilityStatus: itemAvailability, // ✅ en attente de confirmation du propriétaire
+        customerNote: cleanCustomerNote(item.customerNote), // 📝 ex. « sans oignon »
         selectedAttributes: this.productAttributeService.buildOrderItemAttributes(
           this.orderItemRepo.manager,
           order.id,
@@ -837,6 +846,7 @@ export class OrderService implements OnModuleInit {
         sku: selection?.sku ?? null,
         variationLabel: selection?.variationLabel ?? null,
         attributesSnapshot: selection?.attributesSnapshot ?? null,
+        customerNote: cleanCustomerNote(item.customerNote), // 📝 le restaurant voit la note de l'article
       });
       group.items.push(subOrderItem);
       group.total += item.price * item.quantity;
@@ -1999,7 +2009,7 @@ export class OrderService implements OnModuleInit {
     }
   }
   /** ✅ Villes des boutiques d'une commande (une commande peut concerner plusieurs boutiques) */
-  private async orderCities(subOrders: SubOrderEntity[]): Promise<{ cityIds: string[]; cityName: string | null }> {
+  async orderCities(subOrders: SubOrderEntity[]): Promise<{ cityIds: string[]; cityName: string | null }> {
     const cityIds = [...new Set((subOrders || []).map((so) => so.company?.cityId).filter((id): id is string => !!id))];
     if (!cityIds.length) return { cityIds, cityName: null };
     const cities = await this.cityRepo.find({ where: { id: In(cityIds) } });
@@ -2016,7 +2026,7 @@ export class OrderService implements OnModuleInit {
    *  2. super admins si ORDER_NOTIFY_SUPER_ADMINS=true (défaut true) ;
    *  3. jamais l'acheteur lui-même.
    */
-  private async orderStaffRecipients(resourceName: string, cityIds: string[], buyerId?: string): Promise<UserEntity[]> {
+  async orderStaffRecipients(resourceName: string, cityIds: string[], buyerId?: string): Promise<UserEntity[]> {
     const globalAdmins = String(process.env.ORDER_NOTIFY_GLOBAL_ADMINS ?? 'true').toLowerCase() !== 'false';
     const superAdmins = String(process.env.ORDER_NOTIFY_SUPER_ADMINS ?? 'true').toLowerCase() !== 'false';
     const out = new Map<string, UserEntity>();
@@ -2153,7 +2163,7 @@ export class OrderService implements OnModuleInit {
       const ownerMap = new Map<string, UserEntity>(owners.map((o) => [o.id, o] as [string, UserEntity]));
 
       // Produits commandés par boutique (texte + image de la notification)
-      const itemsByCompany = new Map<string, { names: string[]; image?: string; quantity: number }>();
+      const itemsByCompany = new Map<string, { names: string[]; image?: string; quantity: number; notes?: string[] }>();
       for (const item of finalOrder.orderItems ?? []) {
         const companyId = item.product?.company?.id;
         if (!companyId) continue;
@@ -2161,6 +2171,10 @@ export class OrderService implements OnModuleInit {
         const label = item.variationLabel ? `${item.product.name} (${item.variationLabel})` : item.product?.name;
         if (label && !entry.names.includes(label)) entry.names.push(label);
         entry.quantity += Number(item.quantity ?? 0);
+        // 📝 Notes du client par article (ex. « Poulet : sans piment »)
+        if ((item as any).customerNote) {
+          entry.notes = [...(entry.notes ?? []), `${item.product?.name ?? 'Article'} : ${(item as any).customerNote}`];
+        }
         if (!entry.image) {
           entry.image = item.product?.images?.[0]?.url ?? item.product?.image ?? undefined;
         }
@@ -2194,7 +2208,12 @@ export class OrderService implements OnModuleInit {
             customer: buyer.fullName || '',
           };
           const title = this.i18nService.translate('order.push_shop_new_order_title', ownerLang, params);
-          const body = this.i18nService.translate('order.push_shop_new_order_body', ownerLang, params);
+          const baseBody = this.i18nService.translate('order.push_shop_new_order_body', ownerLang, params);
+          // 📝 Note du client mise en avant pour le restaurant / la boutique
+          const noteParts = [(finalOrder as any).customerNote, ...(info.notes ?? [])].filter(Boolean);
+          const body = noteParts.length
+            ? `${baseBody}\n${this.i18nService.translate('order.push_shop_customer_note', ownerLang, { note: noteParts.join(' · ').slice(0, 300) })}`
+            : baseBody;
 
           console.log(`🛍️ [ShopOwner] Notification à ${owner.fullName} (${owner.id}) — boutique ${companyId}`);
 

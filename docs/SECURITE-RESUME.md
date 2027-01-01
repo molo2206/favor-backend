@@ -258,3 +258,23 @@ FPAY_LINK_CALLBACK_SECRET=<même valeur que côté F-Pay>
 - GET /products : un ADMIN (ou tout membre) ne voit que les produits des entreprises de la ville de sa branche active, même avec la permission « gérer ».
 - Voient tout : SUPER_ADMIN et les membres transversaux (`user_has_company.isCrossBranch = 1`).
 - Sans branche active, ou branche sans ville : refus avec message.
+
+## 25. Modification d'une commande en attente (31/12/2026 11:10)
+
+- `PATCH /orders/:id/edit` (client, sa commande) et `PATCH /orders/:id/edit-by-manager` (gestionnaire, motif obligatoire) ; `GET /orders/:id/edit-history`.
+- Seulement si la commande est `PENDING` et non payée. Quantité, retrait, ajout d'articles de n'importe quelle boutique (client et gestionnaire ; une nouvelle boutique crée sa sous-commande), adresse.
+- Recalcul : sous-commandes (une vide est supprimée), total articles, total général ; groupes d'expédition recalculés (entreprises déjà choisies gardées). Autre ville de livraison → frais de livraison remis à 0 et `readyToPay` à faux.
+- Gestionnaire : SUPER_ADMIN, ou « modifier » / « gérer » sur ORDERS_SHOP / ORDERS_RESTAURANT / ORDERS_MARKET / ORDERS_CAR.
+- Historique : table `order_edit_history` (SQL : db/sql/2026_12_31_order_edit_history.sql). Notifications : client (si gestionnaire), vendeurs, équipe de la ville.
+
+## 26. Note pour le restaurant et programme de repas de la semaine (31/12/2026 13:00)
+
+- Note client `customerNote` (500 car.) sur la commande et sur chaque article (`POST /orders`, `PATCH /orders/:id/edit`), recopiée sur la ligne du vendeur ; ajoutée à la notification du restaurant (« ⚠️ Note : … »). Facultative : les anciennes applications continuent de marcher.
+- Programme de repas (`/meal-plans`) : le client programme jour, heure, restaurant, plats, note. Notification la veille à 19 h, heure limite le jour même à 9 h (ou 1 h avant le repas), rappel 1 h avant l'heure limite. Confirmer = vraie commande Restaurant créée et payée ce jour-là ; pas de réponse = repas annulé. Modifiable, refusable et confirmable jusqu'à l'heure limite. Option « répéter chaque semaine ». Prévision pour le restaurant : `GET /meal-plans/restaurant/:companyId/forecast`.
+- SQL : db/sql/2026_12_31_restaurant_note_meal_plan.sql. Réglages facultatifs : MEAL_PLAN_ENABLED, MEAL_PLAN_NOTIFY_HOUR, MEAL_PLAN_DEADLINE_HOUR, MEAL_PLAN_MIN_LEAD_MINUTES, MEAL_PLAN_REMINDER_MINUTES, MEAL_PLAN_MAX_DAYS_AHEAD, MEAL_PLAN_UTC_OFFSET.
+- 13:40 : messages du programme de repas et libellé « ⚠️ Note » du restaurant traduits en 5 langues (fr, en, es, sw, ar) : fichiers locales/<langue>/meal_plan.json et clé order.push_shop_customer_note. Langue = celle du profil du client (preferredLanguage).
+
+## 27. Invitation d'un SUPER_ADMIN (01/01/2027 02:10)
+
+- Un SUPER_ADMIN peut maintenant être invité comme collaborateur d'une entreprise. Il doit accepter lui-même ; son rôle ne change pas.
+- Chaque invitation d'un SUPER_ADMIN lève une alerte WARNING `SUPER_ADMIN_INVITED` ; son acceptation passe `COMPANY_INVITATION_ACCEPTED` en WARNING.

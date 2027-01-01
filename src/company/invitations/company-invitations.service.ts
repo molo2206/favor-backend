@@ -37,7 +37,7 @@ export type InvitationStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REVOKED' |
  *     Il est alors rattaché à l'entreprise (branche + permissions, sans dépasser celles du propriétaire).
  *     Son rôle ne change pas : il ne devient PAS ADMIN.
  *  Limites : INVITATION_DAILY_LIMIT (30) invitations par entreprise et par jour ; adresses jetables refusées ;
- *  un SUPER_ADMIN ne peut pas être invité.
+ *  un SUPER_ADMIN peut être invité (01/01/2027) : il doit accepter lui-même, et chaque étape est signalée (WARNING).
  */
 @Injectable()
 export class CompanyInvitationsService {
@@ -230,7 +230,16 @@ export class CompanyInvitationsService {
     }
 
     const [existingUser] = await this.dataSource.query('SELECT `id`, `role` FROM `users` WHERE LOWER(`email`) = ? LIMIT 1', [email]);
-    if (existingUser?.role === UserRole.SUPER_ADMIN) throw new ForbiddenException(this.t(lang, 'Ce compte ne peut pas être invité.', 'This account cannot be invited.'));
+    // 👑 SUPER_ADMIN invité : autorisé (il doit accepter lui-même), mais signalé
+    if (existingUser?.role === UserRole.SUPER_ADMIN) {
+      await this.alerts?.raise({
+        type: 'SUPER_ADMIN_INVITED',
+        severity: 'WARNING',
+        title: `SUPER_ADMIN invité dans ${company.companyName}`,
+        message: `${email} (SUPER_ADMIN) a été invité dans ${company.companyName} par ${currentUser.email ?? currentUser.id}.`,
+        userId: existingUser.id,
+      }).catch(() => undefined);
+    }
     if (existingUser) {
       const [member] = await this.dataSource.query('SELECT 1 AS `ok` FROM `user_has_company` WHERE `userId` = ? AND `companyId` = ? LIMIT 1', [existingUser.id, companyId]);
       if (member) throw new ConflictException(this.t(lang, 'Cette personne fait déjà partie de votre entreprise.', 'This person is already a member of your company.'));
@@ -412,7 +421,6 @@ export class CompanyInvitationsService {
       accountCreated = true;
     }
     if (!user) throw new NotFoundException(this.t(lang, 'Compte introuvable.', 'Account not found.'));
-    if (user.role === UserRole.SUPER_ADMIN) throw new ForbiddenException(this.t(lang, 'Ce compte ne peut pas être ajouté.', 'This account cannot be added.'));
 
     // Jeton à usage unique : un seul appel peut le consommer
     const res: any = await this.dataSource.query(
@@ -434,7 +442,7 @@ export class CompanyInvitationsService {
 
     await this.alerts?.raise({
       type: 'COMPANY_INVITATION_ACCEPTED',
-      severity: 'INFO',
+      severity: user.role === UserRole.SUPER_ADMIN ? 'WARNING' : 'INFO', // 👑 SUPER_ADMIN devenu membre : mis en avant
       title: `Nouveau collaborateur : ${inv.companyName}`,
       message: `${inv.email} a accepté l'invitation de ${inv.inviterName ?? inv.invitedById}${accountCreated ? ' (compte créé)' : ''}.`,
       userId: user.id,

@@ -87,4 +87,8 @@ export class OrderItemEntity {
   /** Remarque facultative du propriétaire (ex. « rupture jusqu'à lundi ») */
   @Column({ type: 'varchar', length: 500, nullable: true })
   availabilityNote?: string | null;
+
+  /** 📝 Note du client pour le restaurant / la boutique (ex. « sans piment », « allergie », « couverts ») */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  customerNote?: string | null;
 }

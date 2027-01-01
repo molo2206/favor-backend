@@ -11,6 +11,7 @@ import {
   Length,
   Matches,
   IsUUID,
+  MaxLength,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { CreateOrderItemDto } from 'src/order-item/dto/create-order-item.dto';
@@ -123,4 +124,15 @@ export class CreateOrderDto {
   @IsOptional()
   @IsUUID('4', { message: 'deliveryCompanyId doit être un UUID valide' })
   deliveryCompanyId?: string;
+
+  /** 📝 Note pour le restaurant / la boutique (facultatif, 500 caractères max.) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  customerNote?: string;
+
+  /** 🍽️ Jour du programme de repas confirmé (rempli par le backend, ne pas envoyer depuis l'application) */
+  @IsOptional()
+  @IsUUID()
+  mealPlanDayId?: string;
 }

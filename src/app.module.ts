@@ -25,6 +25,7 @@ import { MeasureModule } from './measure/measure.module';
 import { EventsModule } from './events/events.module';
 import { AddressUserModule } from './address-user/address-user.module';
 import { OrderModule } from './order/order.module';
+import { MealPlanModule } from './meal-plan/meal-plan.module';
 import { OrderItemModule } from './order-item/order-item.module';
 import { SubOrderModule } from './sub-order/sub-order.module';
 import { SubOrderItemModule } from './sub-order-item/sub-order-item.module';
@@ -219,6 +220,7 @@ import { MessageLogModule } from './message-log/message-log.module';
     EventsModule,
     AddressUserModule,
     OrderModule,
+    MealPlanModule, // 🍽️ programme de repas de la semaine
     OrderItemModule,
     SubOrderModule,
     SubOrderItemModule,

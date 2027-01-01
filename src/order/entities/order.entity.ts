@@ -189,6 +189,10 @@ export class OrderEntity {
   })
   paymentMethod?: PaymentMethod;
 
+  /** 📝 Note du client pour le restaurant / la boutique (ex. « sans piment », « allergie », « couverts ») */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  customerNote?: string | null;
+
   @Column({ type: 'float', nullable: true, default: 0 })
   appliedFeeRate?: number;
 

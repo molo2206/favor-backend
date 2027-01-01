@@ -54,4 +54,10 @@ export class CreateOrderItemDto {
   @ValidateNested({ each: true })
   @Type(() => OrderItemAttributeInputDto)
   attributes?: OrderItemAttributeInputDto[];
+
+  /** 📝 Note pour le restaurant / la boutique (facultatif, 500 caractères max.) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  customerNote?: string;
 }
