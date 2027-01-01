@@ -3098,6 +3098,7 @@ export class ShipmentService {
     const total = await idQb.getCount();
     const pageRows = await idQb
       .orderBy('shipment.createdAt', 'DESC')
+      .addOrderBy('shipment.id', 'DESC') // ordre stable entre les pages (même date de création)
       .skip(skip)
       .take(limit)
       .getMany();
@@ -3940,7 +3941,8 @@ export class ShipmentService {
         'ltaShipments.lta',
         'deliveryAddress',
       ],
-      order: { collectedAt: 'DESC' },
+      // 🆕 Des plus récents aux plus anciens (avant : par date de collecte → les nouveaux non collectés tombaient à la fin)
+      order: { createdAt: 'DESC', id: 'DESC' },
       skip,
       take: limit,
     });
